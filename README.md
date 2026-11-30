@@ -21,7 +21,7 @@
 | | |
 |---|---|
 | 📊 **Mac stats** | CPU, memory, disk and network with live sparklines. Sampled only while the iPad is looking. |
-| ✳️ **Claude Code** | Token usage for the 5-hour window, the week and today; every open session and what it's doing; a live feed of tool calls. |
+| ✳️ **Claude Code** | A plan-limit meter (% of your 5-hour and weekly limits); token usage for the 5-hour window, the week and today; every open session and what it's doing; a live feed of tool calls. |
 | 🔔 **"Needs you" alerts** | A banner and a chime when a Claude Code session is waiting for your permission or answer. |
 | 🎛️ **Shortcut deck** | Buttons that open apps, links, keystrokes, Apple Shortcuts, shell commands, or lock the Mac. Press an app button again to hide the app. |
 | 🎧 **Now Playing** | Spotify, Music, and YouTube / SoundCloud / Spotify Web in Brave, Chrome, Edge, Arc or Safari. Play/pause, skip and volume. |
@@ -81,6 +81,8 @@ Edit [`shortcuts.json`](shortcuts.json). The iPad picks up changes within 2 seco
 ```json
 { "id": "vscode", "label": "VS Code", "icon": "🧩", "type": "app", "app": "Visual Studio Code", "color": "#007acc" }
 ```
+
+**Logos.** Buttons show the real logo instead of the emoji when there is one: an `app` button shows that app's icon from the Mac, a `url` button shows the site's icon (or the icon of the `app` it opens in), and a `shell` button that runs `open ~/Some/Folder` or `open -a "Some App"` shows that folder's or app's icon. Other buttons, like Lock, keep their emoji. To choose the logo yourself, add `"logo"` with an app name (`"Safari"`), a path to an app, folder or image (`"~/Pictures/me.png"`), or an image URL; `"logo": "none"` keeps the emoji. Logos are cached in `.icons/`; delete that folder to pick up a changed app icon.
 
 `_examples` in the same file holds ready-made buttons (Screenshot, Spotlight, Mission Control, switch desktops…) to copy into `buttons`.
 

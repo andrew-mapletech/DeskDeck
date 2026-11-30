@@ -483,6 +483,119 @@ def lock_screen():
         subprocess.Popen(["pmset", "displaysleepnow"])
 
 
+# --------------------------------------------------------------- button logos
+ICON_DIR = os.path.join(HERE, ".icons")   # cached PNGs; delete the folder to refresh them
+ICON_SIZE = 256
+_icon_misses = {}  # source -> time it last failed, so a missing site icon isn't refetched every render
+
+_ICON_JXA = """
+ObjC.import('AppKit');
+function run(argv) {
+    var ws = $.NSWorkspace.sharedWorkspace, src = argv[0], size = parseInt(argv[2]);
+    if (src[0] !== '/') {
+        var p = ws.fullPathForApplication(src);
+        if (!p || !p.js) return 'notfound';
+        src = p.js;
+    }
+    if (!$.NSFileManager.defaultManager.fileExistsAtPath(src)) return 'notfound';
+    var img = ws.iconForFile(src);
+    var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+        null, size, size, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+    $.NSGraphicsContext.saveGraphicsState;
+    $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep));
+    img.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, size, size), $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);
+    $.NSGraphicsContext.restoreGraphicsState;
+    var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+    return png.writeToFileAtomically(argv[1], true) ? 'ok' : 'fail';
+}
+"""
+
+
+def icon_source(btn):
+    """Where a button's logo comes from: ('mac', app name or path), ('web', image URL) or None (use the emoji).
+
+    An explicit "logo" wins: an app name, a path to an app/folder/image, or an image URL.
+    Otherwise app buttons use the app's icon, url buttons the site's icon (or the "app" they open in),
+    and shell buttons that `open` an app or folder use that app's or folder's icon.
+    """
+    logo = btn.get("logo")
+    if logo == "none":
+        return None
+    if isinstance(logo, str) and logo:
+        if logo.startswith(("http://", "https://")):
+            return ("web", logo)
+        return ("mac", os.path.expanduser(logo) if logo.startswith(("~", "/")) else logo)
+    kind = btn.get("type")
+    if kind == "app" and btn.get("app"):
+        return ("mac", btn["app"])
+    if kind == "url":
+        if btn.get("app"):
+            return ("mac", btn["app"])
+        u = urlparse(btn.get("url", ""))
+        if u.scheme in ("http", "https") and u.netloc:
+            return ("web", f"{u.scheme}://{u.netloc}/apple-touch-icon.png")
+    if kind == "shell":
+        cmd = btn.get("command", "").strip()
+        m = re.fullmatch(r'open\s+-a\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))', cmd)
+        if m:
+            return ("mac", next(g for g in m.groups() if g))
+        m = re.fullmatch(r'open\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))', cmd)
+        if m:
+            path = os.path.expanduser(next(g for g in m.groups() if g))
+            if path.startswith("/") and os.path.exists(path):
+                return ("mac", path)
+    return None
+
+
+def icon_key(src):
+    import hashlib
+    return hashlib.sha1(json.dumps(src).encode()).hexdigest()[:12]
+
+
+def _fetch_image(url):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "DeskDeck"})
+    with urllib.request.urlopen(req, timeout=6) as r:
+        if not r.headers.get("Content-Type", "").startswith("image/"):
+            return None
+        return r.read(2_000_000)
+
+
+def icon_png(btn):
+    """The button's logo as image bytes (cached in .icons/), or None."""
+    src = icon_source(btn)
+    if not src:
+        return None
+    os.makedirs(ICON_DIR, exist_ok=True)
+    path = os.path.join(ICON_DIR, icon_key(src) + ".png")
+    if os.path.exists(path):
+        return open(path, "rb").read()
+    if time.time() - _icon_misses.get(src, 0) < 600:
+        return None
+    kind, val = src
+    data = None
+    try:
+        if kind == "mac" and val.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+            data = open(val, "rb").read()
+        elif kind == "mac":
+            tmp = path + ".tmp.png"
+            if run(["osascript", "-l", "JavaScript", "-e", _ICON_JXA, val, tmp, str(ICON_SIZE)], 15).strip() == "ok":
+                data = open(tmp, "rb").read()
+                os.remove(tmp)
+        else:
+            data = _fetch_image(val)
+            if not data and val.endswith("/apple-touch-icon.png"):  # fall back to the site's favicon
+                data = _fetch_image(val[:-len("apple-touch-icon.png")] + "favicon.ico")
+    except Exception:
+        data = None
+    if not data:
+        _icon_misses[src] = time.time()
+        return None
+    with open(path, "wb") as f:
+        f.write(data)
+    return data
+
+
 def run_shortcut(btn):
     kind = btn.get("type")
     if kind == "lock":
@@ -779,7 +892,9 @@ def state():
         "media": _np_cache["v"],
         "volume": _np_cache["vol"],
         "claude": CLAUDE.snapshot(),
-        "shortcuts": [{k: b.get(k) for k in ("id", "label", "icon", "color", "type")}
+        "shortcuts": [{**{k: b.get(k) for k in ("id", "label", "icon", "color", "type")},
+                       "logo": icon_key(src) if (src := icon_source(b)) else None,
+                       "logoWeb": bool(src) and src[0] == "web"}
                       for b in sc.get("buttons", [])],
         "shortcuts_error": sc.get("error"),
     }
@@ -797,8 +912,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (headers or {}).items():
+        headers = {"Cache-Control": "no-store", **(headers or {})}
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
@@ -832,6 +947,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, '{"error":"unauthorized"}')
             STATS.touch()
             return self._send(200, json.dumps(state()))
+        if u.path == "/api/icon":   # ?id=<button id>&v=<key>; v changes when the logo's source does
+            if not self._authed(q):
+                return self._send(401, '{"error":"unauthorized"}')
+            btn = next((b for b in load_shortcuts().get("buttons", []) if b.get("id") == q.get("id", [""])[0]), None)
+            data = icon_png(btn) if btn else None
+            if not data:
+                return self._send(404, '{"error":"no logo"}')
+            ctype = "image/png" if data[:4] == b"\x89PNG" else "image/x-icon" if data[:4] == b"\0\0\1\0" else "image/jpeg"
+            return self._send(200, data, ctype, {"Cache-Control": "private, max-age=604800"})
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):

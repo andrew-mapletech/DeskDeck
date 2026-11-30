@@ -53,7 +53,12 @@
 
   /* page 1: dashboard — Mac stats on top, Claude below */
   #p1 { grid-template-columns: 7fr 5fr; grid-template-rows: auto auto minmax(0, 1fr); }
-  #p1 .stats { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  #p1 .stats { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); }
+  /* five cards across: shrink the big numbers a little on narrower iPads so "↓ 12.3 MB/s" still fits */
+  #p1 .stats .big { font-size: clamp(26px, 2.4vw, 32px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #p1 .stats .sub { font-size: clamp(13px, 1.1vw, 15px); }
+  .planCard .planWk { font-size: 14px; margin-top: 8px; }
+  .planCard .bar.thin { margin-top: 6px; }
   #p1 .usageCard { grid-column: 1; grid-row: 2; }
   #p1 .sessCard { grid-column: 1; grid-row: 3; }
   #p1 .feedCard { grid-column: 2; grid-row: 2 / span 2; }
@@ -127,6 +132,10 @@
          justify-content: center; gap: 6px; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer;
          transition: transform .08s, background .2s; padding: 6px; text-align: center; overflow: hidden; }
   .btn .ic { font-size: 44px; line-height: 1; }
+  /* macOS icons carry ~10% transparent padding; site icons don't, so inset and round them to match */
+  .btn img.logo { width: 76px; height: 76px; flex: none; object-fit: contain; pointer-events: none;
+                  -webkit-user-select: none; -webkit-touch-callout: none; }
+  .btn img.logo.web { width: 60px; height: 60px; margin: 8px; border-radius: 14px; }
   .btn:active { transform: scale(.94); }
   .btn.ok { background: #1c3a2b; } .btn.err { background: #3a1c1e; }
 
@@ -190,9 +199,11 @@
   /* portrait / small screens: stack, and let each page scroll vertically */
   @media (orientation: portrait), (max-width: 900px) {
     .page { overflow-y: auto; align-content: start; }
-    #p1 { grid-template-columns: 1fr; grid-template-rows: none; }
+    #p1 { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: max-content; }
     #p1 .stats, #p1 .usageCard, #p1 .sessCard, #p1 .feedCard { grid-column: 1; grid-row: auto; }
     #p1 .stats { grid-template-columns: 1fr 1fr; }
+    #p1 .stats .planCard { grid-column: 1 / -1; }
+    #p1 .stats .big { font-size: 32px; } #p1 .stats .sub { font-size: 15px; }
     #p1 .sessCard, #p1 .feedCard { max-height: 46vh; }
     #p2 { grid-template-columns: 1fr; grid-template-rows: none; }
     #p2 .deckCard { height: 52vh; }
@@ -200,8 +211,9 @@
   }
   /* short landscape (Safari with toolbars) */
   @media (orientation: landscape) and (max-height: 700px) {
-    .big { font-size: 26px; } svg.spark { height: 18px; } .usage .u .v { font-size: 22px; }
-    .card { padding: 10px 14px; } .btn .ic { font-size: 36px; }
+    .big, #p1 .stats .big { font-size: 26px; } svg.spark { height: 18px; } .usage .u .v { font-size: 22px; }
+    .card { padding: 10px 14px; } .btn .ic { font-size: 36px; } .btn img.logo { width: 56px; height: 56px; }
+    .btn img.logo.web { width: 44px; height: 44px; margin: 6px; border-radius: 10px; }
   }
 </style>
 </head>
@@ -235,6 +247,10 @@
         <div class="big num" id="down">–</div>
         <div class="sub num" id="up"></div>
         <svg class="spark" id="netSpark" viewBox="0 0 60 34" preserveAspectRatio="none"></svg></div>
+      <div class="card planCard"><h2>Claude plan</h2>
+        <div class="big num" id="plan5">–<small>%</small></div>
+        <div class="sub num" id="plan5Sub"></div><div class="bar"><i id="plan5Bar"></i></div>
+        <div class="sub num planWk" id="planWkSub"></div><div class="bar thin"><i id="planWkBar"></i></div></div>
     </div>
     <div class="card usageCard"><h2>Claude usage <small id="limAge"></small></h2>
       <div class="usage">
@@ -358,6 +374,11 @@ function renderDeck(list, err) {
       $('deck').appendChild(b); return;
     }
     b.innerHTML = `<span class="ic">${esc(s.icon || '⬚')}</span><span>${esc(s.label || s.id)}</span>`;
+    if (s.logo) {   // the real app/site logo from the Mac; the emoji stays if it can't be loaded
+      const img = new Image(); img.className = 'ic logo' + (s.logoWeb ? ' web' : ''); img.alt = '';
+      img.onload = () => b.firstChild.replaceWith(img);
+      img.src = `/api/icon?id=${encodeURIComponent(s.id)}&v=${s.logo}`;
+    }
     b.onclick = async () => {
       try { await post('/api/run', {id: s.id}); b.classList.add('ok'); }
       catch (e) { b.classList.add('err'); toast(`${s.label}: ${e.message}`); }
@@ -399,9 +420,22 @@ function render(d) {
     return dt.toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}) + ' · ' +
            dt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
   };
-  const setBar = (id, pct) => { const b = $(id); b.parentElement.style.visibility = pct == null ? 'hidden' : 'visible';
-    if (pct != null) { b.style.width = Math.min(pct, 100) + '%'; b.style.background = pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--amber)' : ''; } };
+  const meter = (id, pct) => { const b = $(id); b.style.width = Math.min(pct ?? 0, 100) + '%';
+    b.style.background = pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--amber)' : ''; };
+  const setBar = (id, pct) => { $(id).parentElement.style.visibility = pct == null ? 'hidden' : 'visible'; if (pct != null) meter(id, pct); };
   const f5 = L.five_hour || {}, wk = L.weekly || {};
+
+  // Claude plan card: the 5-hour window as a meter like Memory/Disk, the week underneath
+  const hm = t => new Date(t * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  const dayOrTime = t => new Date(t * 1000).toDateString() === new Date(now * 1000).toDateString()
+    ? hm(t) : new Date(t * 1000).toLocaleDateString([], {weekday:'short'});
+  const age = L.fetched_at && now - L.fetched_at > 600 ? ` · ${ago(L.fetched_at)} ago` : '';   // the % is only as fresh as /usage
+  $('plan5').innerHTML = f5.pct != null ? `${Math.round(f5.pct)}<small>%${age}</small>` : '–<small>%</small>';
+  $('plan5Sub').textContent = f5.pct != null ? `5h · resets ${hm(f5.resets_at)}` : '5h · run /usage';
+  meter('plan5Bar', f5.pct);
+  $('planWkSub').textContent = `week ${wk.pct != null ? Math.round(wk.pct) + '%' : '–'}${wk.resets_at ? ' · resets ' + dayOrTime(wk.resets_at) : ''}`;
+  meter('planWkBar', wk.pct);
+
   $('r5').textContent = fmtTok(f5.tokens ? tok(f5.tokens) : 0);
   $('r5s').textContent = f5.resets_at
     ? `resets ${when(f5.resets_at)}${f5.exact ? '' : ' (est.)'}${f5.pct != null ? ` · ${f5.pct}% used` : ''}`
