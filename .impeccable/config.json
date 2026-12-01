@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-11-30T06:37:50.587Z",
+        "reason": "Claude: the reference image the user supplied shows inset rows inside glass panels (Detailed Information, Inbox); the session and usage rows copy that on purpose"
+      }
+    ]
+  }
+}
