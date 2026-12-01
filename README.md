@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/alert.png" alt="Alert banner: storefront-api — Claude needs your permission to use Bash" width="100%">
+  <img src="docs/alert.png" alt="Alert banner: billing — Claude needs your permission to use Bash" width="100%">
   <br><sub>When a Claude Code session needs you, a banner appears on both pages and the iPad chimes.</sub>
 </p>
 

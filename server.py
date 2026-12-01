@@ -553,9 +553,12 @@ def icon_key(src):
 
 
 def _fetch_image(url):
-    import urllib.request
+    import ssl, urllib.request
+    ctx = ssl.create_default_context()
+    if os.path.exists("/etc/ssl/cert.pem"):   # python.org's Python ships without CA certs until
+        ctx.load_verify_locations("/etc/ssl/cert.pem")   # "Install Certificates.command" is run; use macOS's
     req = urllib.request.Request(url, headers={"User-Agent": "DeskDeck"})
-    with urllib.request.urlopen(req, timeout=6) as r:
+    with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
         if not r.headers.get("Content-Type", "").startswith("image/"):
             return None
         return r.read(2_000_000)

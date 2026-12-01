@@ -17,12 +17,14 @@
       "color": "#7c6cff"
     },
     {
-      "id": "chrome-2",
-      "label": "Chrome",
-      "icon": "🌐",
-      "type": "app",
+      "id": "entra",
+      "label": "Entra ID",
+      "icon": "🔐",
+      "type": "url",
+      "url": "https://entra.microsoft.com",
       "app": "Google Chrome",
-      "color": "#fbbc05"
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8c/Microsoft_Entra_ID_color_icon.svg/330px-Microsoft_Entra_ID_color_icon.svg.png",
+      "color": "#0078d4"
     },
     {
       "id": "github",
@@ -41,12 +43,12 @@
       "color": "#5865f2"
     },
     {
-      "id": "freellmapi",
-      "label": "FreeLLMAPI",
-      "icon": "🤖",
+      "id": "reminders",
+      "label": "Reminders",
+      "icon": "🗒️",
       "type": "app",
-      "app": "FreeLLMAPI",
-      "color": "#a78bfa"
+      "app": "Reminders",
+      "color": "#ff9f0a"
     },
     {
       "id": "deskdeck-folder",
