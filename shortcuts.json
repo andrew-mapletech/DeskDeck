@@ -61,12 +61,12 @@
       "color": "#6b6cf6"
     },
     {
-      "id": "downloads",
-      "label": "Downloads",
-      "icon": "📥",
-      "type": "shell",
-      "command": "open ~/Downloads",
-      "color": "#4cc9f0"
+      "id": "outlook",
+      "label": "Outlook",
+      "icon": "📧",
+      "type": "app",
+      "app": "Microsoft Outlook",
+      "color": "#0078d4"
     },
     {
       "id": "claude",
