@@ -51,12 +51,14 @@
       "color": "#ff9f0a"
     },
     {
-      "id": "deskdeck-folder",
-      "label": "DeskDeck",
-      "icon": "🗂️",
-      "type": "shell",
-      "command": "open ~/Downloads/DeskDeck",
-      "color": "#00e5ff"
+      "id": "m365-admin",
+      "label": "M365 Admin",
+      "icon": "⚙️",
+      "type": "url",
+      "url": "https://admin.cloud.microsoft/#/homepage",
+      "app": "Google Chrome",
+      "logo": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/7e/fc/a6/7efca6a8-70d1-6b39-7443-2010382da196/AppIcon-1x_U007emarketing-0-8-0-85-220-0.png/512x512bb.png",
+      "color": "#6b6cf6"
     },
     {
       "id": "downloads",
