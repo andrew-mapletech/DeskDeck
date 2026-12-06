@@ -105,6 +105,12 @@
   #p1 .feedCard { grid-column: 2; grid-row: 2 / span 2; }
   /* page 2: shortcuts + media */
   #p2 { grid-template-columns: 3fr 1fr; grid-template-rows: minmax(0, 1fr); }
+  /* page 3: bed — clock, weather and calendar on the left, the photo album on the right, four buttons below */
+  #p3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #p3 .bedLeft { grid-column: 1; grid-row: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gap); min-height: 0; }
+  #p3 .bedPair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); min-height: 0; }
+  #p3 .photoCard { grid-column: 2; grid-row: 1; }
+  #p3 .bedDeckCard { grid-column: 1 / -1; grid-row: 2; padding: 10px; }
 
   .card { border-radius: var(--r); padding: 18px 20px; position: relative;
     min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -220,6 +226,48 @@
   .vol { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hair); flex: none; }
   .vol .sub { text-align: center; }
 
+  /* bed page widgets */
+  .clockCard { justify-content: center; }
+  .bigClock { font-size: clamp(64px, 8.5vw, 124px); font-weight: 600; letter-spacing: -.045em; line-height: 1;
+    white-space: nowrap; text-shadow: 0 2px 24px rgba(0,0,0,.3); }
+  .bigClock small { font-size: .28em; font-weight: 500; letter-spacing: 0; color: var(--dim); margin-left: .25em; }
+  .bigDate { font-size: clamp(17px, 1.7vw, 22px); color: var(--dim); margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wNow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .wNow .e { font-size: 48px; line-height: 1; flex: none; filter: drop-shadow(0 4px 8px rgba(0,0,0,.25)); }
+  .wNow .big { line-height: 1.05; }
+  .wHiLo { margin-top: 8px; }
+  .wHours { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--hair); overflow: hidden;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; }
+  .wHours div { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; color: var(--dim); }
+  .wHours .e { font-size: 20px; line-height: 1.2; }
+  .wHours b { font-size: 15px; font-weight: 600; color: var(--text); }
+  .cal { flex: 1; min-height: 0; display: grid; text-align: center; font-size: 15px;
+    grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(var(--rows, 6), minmax(0, 1fr)); }
+  .cal b { font-size: 12px; font-weight: 600; color: var(--faint); padding-bottom: 4px; }
+  .cal i { font-style: normal; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .cal i.o { color: var(--faint); opacity: .55; }
+  .cal i.t span { background: var(--accent); color: #1b1206; font-weight: 700; border-radius: 999px;
+    min-width: 1.9em; height: 1.9em; display: inline-flex; align-items: center; justify-content: center; }
+  .photoCard { padding: 0; background: rgba(8,8,12,.5); }
+  .photoCard .layer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.5s ease; border-radius: inherit; overflow: hidden; }
+  .photoCard .layer.on { opacity: 1; }
+  .photoCard .layer .blur { position: absolute; inset: -40px; background: center / cover no-repeat;
+    filter: blur(28px) brightness(.55) saturate(120%); }
+  .photoCard .layer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .photoMsg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 32px; color: var(--dim); font-size: 17px; }
+  .photoMsg.on { display: flex; }
+  .photoErr { position: absolute; left: 14px; bottom: 14px; max-width: calc(100% - 28px); display: none;
+    font-size: 13px; color: #fff; background: rgba(90,30,32,.7); border: 1px solid rgba(255,120,120,.45);
+    padding: 4px 11px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .photoErr.on { display: block; }
+  .photoErr.info { background: rgba(18,18,24,.7); border-color: var(--line); }
+  #bedDeck { flex: none; height: clamp(76px, 11vh, 104px); }
+  #bedDeck .btn { flex-direction: row; gap: 14px; border-radius: 20px; }
+  #bedDeck .btn .ic { font-size: 34px; }
+  #bedDeck .btn img.logo { width: 56px; height: 56px; }
+  #bedDeck .btn img.logo.web { width: 44px; height: 44px; margin: 6px; border-radius: 10px; }
+
   /* home-screen app: keep clear of the iPad status bar (time, date, battery) */
   html.standalone body { padding-top: calc(max(env(safe-area-inset-top), 24px) + 14px); }
 
@@ -234,6 +282,11 @@
     #p1 .sessCard, #p1 .feedCard { max-height: 46vh; }
     #p2 { grid-template-columns: 1fr; grid-template-rows: none; }
     #p2 .deckCard { height: 52vh; }
+    #p3 { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: max-content; }
+    #p3 .bedLeft, #p3 .photoCard, #p3 .bedDeckCard { grid-column: 1; grid-row: auto; }
+    #p3 .bedLeft { grid-template-rows: max-content max-content; }
+    #p3 .photoCard { order: -1; height: 44vh; flex: none; }
+    #p3 .bedPair .card { min-height: 300px; }
     header h1 { font-size: 20px; } .tabs button { padding: 8px 16px; font-size: 15px; }
     #clock { font-size: 18px; padding: 6px 14px; }
   }
@@ -242,7 +295,10 @@
     .big, #p1 .stats .big { font-size: 26px; } svg.spark { height: 18px; } .usage .u .v { font-size: 22px; }
     .card { padding: 12px 16px; border-radius: 22px; } .btn .ic { font-size: 36px; } .btn img.logo { width: 56px; height: 56px; }
     .btn img.logo.web { width: 44px; height: 44px; margin: 6px; border-radius: 10px; }
+    .bigClock { font-size: 64px; } .bigDate { margin-top: 4px; } .wNow .e { font-size: 38px; }
+    #bedDeck { height: 68px; } #bedDeck .btn img.logo { width: 44px; height: 44px; }
   }
+  @media (max-width: 560px) { #p3 .bedPair { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -253,6 +309,7 @@
   <nav class="tabs">
     <button data-go="0" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>Dashboard<span class="badge" id="badge"></span></button>
     <button data-go="1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Shortcuts</button>
+    <button data-go="2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.5 6.5 0 0 0 10 10z"/></svg>Bed</button>
   </nav>
   <div id="clock" class="num">--:--</div>
 </header>
@@ -313,8 +370,34 @@
         </div></div>
     </div>
   </section>
+
+  <!-- ============ Page 3: bed (clock, weather, calendar, photos) ============ -->
+  <section class="page" id="p3">
+    <div class="bedLeft">
+      <div class="card clockCard">
+        <div class="bigClock num" id="bigClock">--:--</div>
+        <div class="bigDate" id="bigDate"></div>
+      </div>
+      <div class="bedPair">
+        <div class="card weatherCard"><h2>Weather <small id="wCity"></small></h2>
+          <div class="wNow"><span class="e" id="wIc"></span>
+            <div style="min-width:0"><div class="big num" id="wTemp">–</div><div class="sub" id="wDesc">Loading…</div></div></div>
+          <div class="sub num wHiLo" id="wHiLo"></div>
+          <div class="wHours num" id="wHours"></div>
+        </div>
+        <div class="card calCard"><h2 id="calTitle">Calendar</h2><div class="cal num" id="cal"></div></div>
+      </div>
+    </div>
+    <div class="card photoCard">
+      <div class="layer"><div class="blur"></div></div>
+      <div class="layer"><div class="blur"></div></div>
+      <div class="photoMsg on" id="photoMsg">Loading photos…</div>
+      <div class="photoErr" id="photoErr"></div>
+    </div>
+    <div class="card bedDeckCard"><div class="deck" id="bedDeck" style="--cols:4"></div></div>
+  </section>
 </main>
-<div class="dots"><i class="on"></i><i></i></div>
+<div class="dots"><i class="on"></i><i></i><i></i></div>
 <div id="toast"></div>
 
 <script>
@@ -338,6 +421,7 @@ function markPage() {
   current = i;
   tabs.forEach((t, k) => t.classList.toggle('on', k === i));
   dots.forEach((d, k) => d.classList.toggle('on', k === i));
+  setSlideshow(i === 2);   // photos only change while the Bed page is showing
   try { localStorage.setItem('dd-page', i); } catch {}
 }
 pages.addEventListener('scroll', () => requestAnimationFrame(markPage), {passive: true});
@@ -362,8 +446,25 @@ function unlock() {
   try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch {}
   keepAwake();
 }
-async function keepAwake() { try { await navigator.wakeLock?.request('screen'); } catch {} }
+// Keep the screen on while DeskDeck is open (so Auto-Lock can stay short, and a locked iPad's screen turns off).
+// Safari only offers Wake Lock on https pages: on the old http link, point to /setup instead.
+let wakeLock = null, awakeHinted = false;
+async function keepAwake() {
+  if (!navigator.wakeLock) {
+    if (!awakeHinted && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+      awakeHinted = true;
+      toast(`This link can't keep the screen on. In Safari on this iPad, open ${location.origin}/setup to switch to the secure link.`, true);
+    }
+    return;
+  }
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { if (document.visibilityState === 'visible') setTimeout(keepAwake, 1000); });
+  } catch {}
+}
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+setTimeout(keepAwake, 500);   // after the rest of the script has set up toast()
 function chime() {
   if (!audio) return;
   [660, 880].forEach((f, i) => {
@@ -386,20 +487,25 @@ function toast(msg, info) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000);
 }
 
-let deckSig = '';
 function renderDeck(list, err) {
   $('scErr').textContent = err ? 'shortcuts.json error: ' + err : 'edit shortcuts.json on the Mac';
-  const sig = JSON.stringify(list); if (sig === deckSig) return; deckSig = sig;
   const n = list.length;
   $('deck').style.setProperty('--cols', n <= 8 ? 4 : n <= 12 ? 4 : n <= 16 ? 4 : n <= 20 ? 5 : 6);
-  $('deck').innerHTML = '';
+  renderButtons($('deck'), list, 'shortcuts.json');
+}
+
+// one deck of buttons (the Shortcuts page's, or the Bed page's four); `where` says where to add a button
+const deckSigs = {};
+function renderButtons(el, list, where) {
+  const sig = JSON.stringify(list); if (deckSigs[el.id] === sig) return; deckSigs[el.id] = sig;
+  el.innerHTML = '';
   list.forEach(s => {
     const b = document.createElement('button');
     b.className = 'btn'; if (s.color) b.style.setProperty('--tint', s.color);
     if (s.type === 'empty') {   // placeholder slot, filled in later from shortcuts.json
       b.className = 'btn empty'; b.innerHTML = '<span class="ic">+</span><span>Empty</span>';
-      b.onclick = () => toast(`Empty slot (${s.id}). Add a button for it in shortcuts.json on the Mac.`, true);
-      $('deck').appendChild(b); return;
+      b.onclick = () => toast(`Empty slot (${s.id}). Add a button for it in ${where} on the Mac.`, true);
+      el.appendChild(b); return;
     }
     b.innerHTML = `<span class="ic">${esc(s.icon || '⬚')}</span><span>${esc(s.label || s.id)}</span>`;
     if (s.logo) {   // the real app/site logo from the Mac; the emoji stays if it can't be loaded
@@ -407,13 +513,132 @@ function renderDeck(list, err) {
       img.onload = () => b.firstChild.replaceWith(img);
       img.src = `/api/icon?id=${encodeURIComponent(s.id)}&v=${s.logo}`;
     }
+    if (s.type === 'ipad') {   // runs on the iPad: opens the link here (e.g. an Apple Shortcuts shortcut)
+      b.onclick = () => { if (s.url) location.href = s.url; else toast(`${s.label}: add a "url" in shortcuts.json`); };
+      el.appendChild(b); return;
+    }
     b.onclick = async () => {
       try { await post('/api/run', {id: s.id}); b.classList.add('ok'); }
       catch (e) { b.classList.add('err'); toast(`${s.label}: ${e.message}`); }
       setTimeout(() => b.classList.remove('ok','err'), 500);
     };
-    $('deck').appendChild(b);
+    el.appendChild(b);
   });
+}
+
+// ---- bed page: clock, calendar, weather, photo slideshow
+const weekStart = (() => {   // 0 = Sunday … 6 = Saturday, from the iPad's region
+  try { const l = new Intl.Locale(navigator.language); return ((l.getWeekInfo?.() || l.weekInfo)?.firstDay ?? 1) % 7; }
+  catch { return 1; }
+})();
+function renderBedClock(now) {
+  const parts = new Intl.DateTimeFormat([], {hour:'numeric', minute:'2-digit'}).formatToParts(now);
+  const hm = parts.filter(p => p.type !== 'dayPeriod').map(p => p.value).join('').trim();
+  const ap = parts.find(p => p.type === 'dayPeriod')?.value || '';
+  $('bigClock').innerHTML = esc(hm) + (ap ? `<small>${esc(ap)}</small>` : '');
+  $('bigDate').textContent = now.toLocaleDateString([], {weekday:'long', month:'long', day:'numeric'});
+  renderCal(now);
+}
+let calDay = '';
+function renderCal(now) {
+  if (now.toDateString() === calDay) return; calDay = now.toDateString();
+  const y = now.getFullYear(), mo = now.getMonth();
+  const lead = (new Date(y, mo, 1).getDay() - weekStart + 7) % 7, days = new Date(y, mo + 1, 0).getDate();
+  const rows = Math.ceil((lead + days) / 7);
+  let h = '';
+  for (let i = 0; i < 7; i++) h += `<b>${new Date(2024, 0, 7 + weekStart + i).toLocaleDateString([], {weekday:'narrow'})}</b>`;   // Jan 7 2024 was a Sunday
+  for (let c = 0; c < rows * 7; c++) {
+    const d = new Date(y, mo, 1 - lead + c);
+    h += `<i class="${d.getMonth() !== mo ? 'o' : d.getDate() === now.getDate() ? 't' : ''}"><span>${d.getDate()}</span></i>`;
+  }
+  $('calTitle').textContent = now.toLocaleDateString([], {month:'long', year:'numeric'});
+  $('cal').style.setProperty('--rows', rows);
+  $('cal').innerHTML = h;
+}
+
+// WMO weather codes (Open-Meteo) -> [day emoji, night emoji, words]
+const WMO = {0:['☀️','🌙','Clear'], 1:['🌤️','🌙','Mostly clear'], 2:['⛅','☁️','Partly cloudy'], 3:['☁️','☁️','Cloudy'],
+  45:['🌫️','🌫️','Fog'], 48:['🌫️','🌫️','Freezing fog'], 51:['🌦️','🌧️','Light drizzle'], 53:['🌦️','🌧️','Drizzle'],
+  55:['🌧️','🌧️','Heavy drizzle'], 56:['🌧️','🌧️','Freezing drizzle'], 57:['🌧️','🌧️','Freezing drizzle'],
+  61:['🌦️','🌧️','Light rain'], 63:['🌧️','🌧️','Rain'], 65:['🌧️','🌧️','Heavy rain'], 66:['🌧️','🌧️','Freezing rain'],
+  67:['🌧️','🌧️','Freezing rain'], 71:['🌨️','🌨️','Light snow'], 73:['🌨️','🌨️','Snow'], 75:['❄️','❄️','Heavy snow'],
+  77:['🌨️','🌨️','Snow grains'], 80:['🌦️','🌧️','Showers'], 81:['🌧️','🌧️','Showers'], 82:['⛈️','⛈️','Heavy showers'],
+  85:['🌨️','🌨️','Snow showers'], 86:['🌨️','🌨️','Snow showers'], 95:['⛈️','⛈️','Thunderstorm'],
+  96:['⛈️','⛈️','Thunderstorm, hail'], 99:['⛈️','⛈️','Thunderstorm, hail']};
+const wx = (code, day) => { const w = WMO[code] || ['🌡️','🌡️','']; return {e: day ? w[0] : w[1], t: w[2]}; };
+function renderWeather(w) {
+  if (w.temp == null) {
+    $('wIc').textContent = ''; $('wTemp').textContent = '–'; $('wHiLo').textContent = ''; $('wHours').innerHTML = '';
+    $('wCity').textContent = ''; $('wDesc').textContent = w.error || 'Loading…'; return;
+  }
+  const now = wx(w.code, w.is_day);
+  $('wIc').textContent = now.e;
+  $('wTemp').innerHTML = `${w.temp}<small>${esc(w.unit)}</small>`;
+  $('wDesc').textContent = `${now.t} · feels ${w.feels}°`;
+  $('wHiLo').textContent = `H ${w.hi}° · L ${w.lo}°`;
+  $('wCity').textContent = w.city || '';
+  $('wHours').innerHTML = (w.next_hours || []).map(x =>
+    `<div><span>${esc(new Date(2000, 0, 1, +x.t.slice(0, 2)).toLocaleTimeString([], {hour:'numeric'}))}</span>` +
+    `<span class="e">${wx(x.code, x.is_day).e}</span><b>${x.temp}°</b></div>`).join('');
+}
+
+const layers = [...document.querySelectorAll('.photoCard .layer')];
+layers.forEach(l => { const im = new Image(); im.alt = ''; l.appendChild(im); });
+let photoKeys = [], photoOrder = [], photoIdx = 0, photoVer = null, photoStatus = {}, photoLoading = false;
+let slideShown = false, slideFront = 0, slideTimer = null;
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function nextSlide() {
+  if (!photoKeys.length) return;
+  if (photoIdx >= photoOrder.length) { photoOrder = shuffle(photoKeys.slice()); photoIdx = 0; }
+  const src = '/api/photo?n=' + photoOrder[photoIdx++], pre = new Image();
+  pre.onload = () => {   // swap only once the next photo is downloaded and decoded
+    const back = layers[1 - slideFront];
+    back.querySelector('img').src = src;
+    back.querySelector('.blur').style.backgroundImage = `url("${src}")`;
+    back.classList.add('on'); layers[slideFront].classList.remove('on');
+    slideFront = 1 - slideFront; slideShown = true; updatePhotoMsg();
+  };
+  pre.src = src;
+}
+function setSlideshow(on) {
+  clearInterval(slideTimer); slideTimer = null;
+  if (!on) return;
+  if (!slideShown) nextSlide();
+  slideTimer = setInterval(nextSlide, 20000);
+}
+async function loadPhotos() {
+  if (photoLoading) return; photoLoading = true;
+  try {
+    const r = await fetch('/api/photos', {credentials:'same-origin', cache:'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    photoVer = j.ver; photoKeys = j.keys || [];
+    // keep this round's order: drop photos that are gone, add new (or edited) ones, don't repeat ones shown
+    const now = new Set(photoKeys), rest = photoOrder.slice(photoIdx).filter(k => now.has(k));
+    const known = new Set([...rest, ...photoOrder.slice(0, photoIdx)]);
+    photoOrder = shuffle(rest.concat(photoKeys.filter(k => !known.has(k)))); photoIdx = 0;
+    if (!photoKeys.length) { slideShown = false; layers.forEach(l => l.classList.remove('on')); }
+    else if (current === 2 && !slideShown) nextSlide();
+  } catch {} finally { photoLoading = false; updatePhotoMsg(); }
+}
+function updatePhotoMsg() {
+  const p = photoStatus, album = p.album ? `“${p.album}”` : '';
+  $('photoMsg').textContent = !p.album ? 'Set "album" under "bed" in shortcuts.json on the Mac.'
+    : p.error ? p.error
+    : p.syncing || photoVer === null ? `Bringing in photos from the album ${album}…`
+    : `No photos in the album ${album} yet. Add some in Photos on the Mac.`;
+  $('photoMsg').classList.toggle('on', !slideShown);
+  const prog = p.progress && !p.error ? `Refreshing photos · ${p.progress[0]} of ${p.progress[1]}` : '';
+  $('photoErr').textContent = p.error || prog;
+  $('photoErr').classList.toggle('on', slideShown && !!(p.error || prog));
+  $('photoErr').classList.toggle('info', !p.error);
+}
+function renderBed(b) {
+  renderButtons($('bedDeck'), b.buttons || [], '"bed" → "buttons" in shortcuts.json');
+  renderWeather(b.weather || {});
+  photoStatus = b.photos || {};
+  if (photoStatus.ver !== photoVer) loadPhotos();
+  updatePhotoMsg();
 }
 
 // ---- render
@@ -512,6 +737,7 @@ function render(d) {
   $('vol').textContent = d.volume ? (d.volume.muted ? 'Volume · muted' : `Volume · ${d.volume.level}%`) : 'Volume';
 
   renderDeck(d.shortcuts, d.shortcuts_error);
+  if (d.bed) renderBed(d.bed);
 }
 
 async function tick() {
@@ -522,7 +748,12 @@ async function tick() {
     $('conn').textContent = ''; $('conn').className = '';
   } catch (e) { $('conn').textContent = 'offline'; $('conn').className = 'bad'; }
 }
-setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }, 1000);
+function clockTick() {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  renderBedClock(now);
+}
+clockTick(); setInterval(clockTick, 1000);
 tick(); setInterval(tick, 2000);
 </script>
 </body>

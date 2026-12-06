@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("DESKDECK_PORT", "8770"))
+TLS_PORT = int(os.environ.get("DESKDECK_TLS_PORT", str(PORT + 1)))   # the https link (lets the iPad keep its screen on)
 CLAUDE_DIR = os.path.expanduser("~/.claude")
 TOKEN_FILE = os.path.join(HERE, ".token")
 SHORTCUTS_FILE = os.path.join(HERE, "shortcuts.json")
@@ -409,10 +410,41 @@ KEY_CODES = {"return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "e
 
 def load_shortcuts():
     try:
-        with open(SHORTCUTS_FILE) as f:
+        with open(SHORTCUTS_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception as e:
         return {"error": str(e), "buttons": []}
+
+
+def bed_config(sc=None):
+    """The "bed" block of shortcuts.json (the Bed page's album, weather and buttons)."""
+    b = (load_shortcuts() if sc is None else sc).get("bed")
+    return b if isinstance(b, dict) else {}
+
+
+def find_button(sc, bid):
+    """A button by id: from "buttons", or one written in full under bed.buttons."""
+    if not bid:
+        return None
+    for b in sc.get("buttons", []):
+        if isinstance(b, dict) and b.get("id") == bid:
+            return b
+    for b in bed_config(sc).get("buttons", []):
+        if isinstance(b, dict) and b.get("id") == bid:
+            return b
+    return None
+
+
+def bed_buttons(sc):
+    """The Bed page's four buttons. An id string reuses a button from "buttons"; a missing one is an empty slot."""
+    out = []
+    for i, b in enumerate(bed_config(sc).get("buttons", [])[:4]):
+        if isinstance(b, str):
+            b = find_button({"buttons": sc.get("buttons", [])}, b) or {"id": b, "type": "empty"}
+        out.append(b if isinstance(b, dict) else {"id": f"bed-{i + 1}", "type": "empty"})
+    while len(out) < 4:
+        out.append({"id": f"bed-{len(out) + 1}", "type": "empty"})
+    return out
 
 
 def send_keys(combo):
@@ -552,13 +584,25 @@ def icon_key(src):
     return hashlib.sha1(json.dumps(src).encode()).hexdigest()[:12]
 
 
-def _fetch_image(url):
-    import ssl, urllib.request
+def _ssl_ctx():
+    import ssl
     ctx = ssl.create_default_context()
     if os.path.exists("/etc/ssl/cert.pem"):   # python.org's Python ships without CA certs until
         ctx.load_verify_locations("/etc/ssl/cert.pem")   # "Install Certificates.command" is run; use macOS's
+    return ctx
+
+
+def _https_json(url, timeout=8):
+    import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": "DeskDeck"})
-    with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx()) as r:
+        return json.loads(r.read(2_000_000))
+
+
+def _fetch_image(url):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "DeskDeck"})
+    with urllib.request.urlopen(req, timeout=6, context=_ssl_ctx()) as r:
         if not r.headers.get("Content-Type", "").startswith("image/"):
             return None
         return r.read(2_000_000)
@@ -619,8 +663,335 @@ def run_shortcut(btn):
         subprocess.Popen(btn["command"], shell=True, cwd=os.path.expanduser("~"))
     elif kind == "text":
         osa_checked('tell application "System Events" to keystroke ' + json.dumps(btn["text"]))
+    elif kind == "ipad":
+        raise ShortcutError("this button runs on the iPad, not the Mac")
+    elif kind == "refresh-photos":   # copy the Bed page's album again now, to pick up edited photos
+        if not bed_config().get("album"):
+            raise ShortcutError('set "album" under "bed" in shortcuts.json first')
+        PHOTOS.refresh()
     else:
         raise ShortcutError(f"unknown shortcut type {kind!r}")
+
+
+# --------------------------------------------------------------- Bed page: weather
+WEATHER_LOC_FILE = os.path.join(HERE, ".weather-loc.json")   # the Mac's location from its IP, cached a day
+
+
+class Weather:
+    """Open-Meteo forecast (free, no key) for bed.city, bed.lat/lon, or the Mac's location from its IP."""
+
+    def __init__(self):
+        self.data = {"error": "loading weather…"}
+        self._key = None    # the location/unit settings the current data is for
+        self._loc = None    # (lat, lon, city) for _key
+        self._next = 0
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _location(self, cfg):
+        if cfg.get("lat") is not None and cfg.get("lon") is not None:
+            return float(cfg["lat"]), float(cfg["lon"]), str(cfg.get("city") or "")
+        if cfg.get("city"):
+            from urllib.parse import quote
+            r = (_https_json("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + quote(str(cfg["city"])))
+                 .get("results") or [])
+            if not r:
+                raise ValueError(f'no place called "{cfg["city"]}"')
+            return r[0]["latitude"], r[0]["longitude"], r[0].get("name") or cfg["city"]
+        try:
+            c = json.load(open(WEATHER_LOC_FILE))
+            if time.time() - c["t"] < 86400:
+                return c["lat"], c["lon"], c["city"]
+        except Exception:
+            pass
+        d = _https_json("https://ipwho.is/")
+        if not d.get("success"):
+            raise ValueError("couldn't find this Mac's location")
+        c = {"t": time.time(), "lat": d["latitude"], "lon": d["longitude"], "city": d.get("city") or ""}
+        with open(WEATHER_LOC_FILE, "w") as f:
+            json.dump(c, f)
+        return c["lat"], c["lon"], c["city"]
+
+    def _fetch(self, cfg):
+        from urllib.parse import urlencode
+        if not self._loc:
+            self._loc = self._location(cfg)
+        lat, lon, city = self._loc
+        units = "fahrenheit" if str(cfg.get("units", "")).lower().startswith("f") else "celsius"
+        d = _https_json("https://api.open-meteo.com/v1/forecast?" + urlencode({
+            "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
+            "temperature_unit": units,
+            "current": "temperature_2m,apparent_temperature,weather_code,is_day",
+            "daily": "temperature_2m_max,temperature_2m_min",
+            "hourly": "temperature_2m,weather_code,is_day"}))
+        cur, day, hr = d["current"], d["daily"], d["hourly"]
+        hour_now = cur["time"][:13]   # local time, e.g. "2026-12-06T21"
+        nxt = [i for i, t in enumerate(hr["time"]) if t[:13] > hour_now][:6]
+        return {
+            "city": city, "unit": "°F" if units == "fahrenheit" else "°C",
+            "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
+            "code": cur["weather_code"], "is_day": bool(cur["is_day"]),
+            "hi": round(day["temperature_2m_max"][0]), "lo": round(day["temperature_2m_min"][0]),
+            "next_hours": [{"t": hr["time"][i][11:16], "temp": round(hr["temperature_2m"][i]),
+                            "code": hr["weather_code"][i], "is_day": bool(hr["is_day"][i])} for i in nxt],
+            "updated": time.time(), "error": None,
+        }
+
+    def _loop(self):
+        while True:
+            cfg = bed_config()
+            key = json.dumps({k: cfg.get(k) for k in ("city", "lat", "lon", "units")}, sort_keys=True)
+            if key != self._key:
+                self._key, self._loc, self._next = key, None, 0
+            if time.time() >= self._next:
+                try:
+                    self.data = self._fetch(cfg)
+                    self._next = time.time() + 900
+                except Exception as e:
+                    print("weather error:", e, flush=True)
+                    if self.data.get("temp") is None or time.time() - self.data.get("updated", 0) > 3 * 3600:
+                        self.data = {"error": f"weather unavailable ({e})"}
+                    self._next = time.time() + 120
+            time.sleep(10)
+
+
+# --------------------------------------------------------------- Bed page: photo slideshow
+PHOTO_DIR = os.path.join(HERE, ".photos")   # resized JPEGs exported from the Photos album
+PHOTO_MANIFEST = os.path.join(PHOTO_DIR, "index.json")
+VIDEO_EXT = (".mov", ".mp4", ".m4v", ".avi", ".3gp")
+
+_PHOTOS_LIST = """
+on findIn(c, n)
+    tell application "Photos"
+        repeat with a in (albums of c)
+            if name of a is n then return contents of a
+        end repeat
+        repeat with f in (folders of c)
+            set r to my findIn(contents of f, n)
+            if r is not missing value then return r
+        end repeat
+    end tell
+    return missing value
+end findIn
+
+on run argv
+    set n to item 1 of argv
+    set found to missing value
+    tell application "Photos"
+        repeat with a in albums
+            if name of a is n then
+                set found to contents of a
+                exit repeat
+            end if
+        end repeat
+        if found is missing value then
+            repeat with f in folders
+                set found to my findIn(contents of f, n)
+                if found is not missing value then exit repeat
+            end repeat
+        end if
+        if found is missing value then return "ERR:notfound"
+        set ids to id of media items of found
+        set fns to filename of media items of found
+    end tell
+    set out to {}
+    repeat with i from 1 to count of ids
+        set end of out to (item i of ids) & tab & (item i of fns)
+    end repeat
+    set AppleScript's text item delimiters to linefeed
+    return out as text
+end run
+"""
+
+# argv: a temp folder, then media item ids; item k is exported into <folder>/<k>
+_PHOTOS_EXPORT = """
+on run argv
+    set dest to item 1 of argv
+    repeat with k from 2 to count of argv
+        set f to (POSIX file (dest & "/" & (k - 1))) as alias
+        set theId to item k of argv
+        tell application "Photos"
+            try
+                with timeout of 300 seconds
+                    export {media item id theId} to f without using originals
+                end timeout
+            end try
+        end tell
+    end repeat
+    return "ok"
+end run
+"""
+
+
+class Photos:
+    """Keeps .photos/ in step with the Photos album named in bed.album; the iPad shows it as a slideshow.
+
+    New and removed photos are picked up every 3 hours. Photos doesn't tell other apps when a photo was edited,
+    so every night at 11 PM (or when the Refresh photos button is pressed) the whole album is copied again.
+    Each copy is named after a hash of its contents, so an edited photo gets a new name and the iPad can't keep
+    showing a cached old version.
+    """
+    FULL_HOUR = 23
+
+    def __init__(self):
+        self.keys, self.ver, self.error, self.syncing, self.progress = [], "", None, False, None
+        self._album, self._next = None, 0
+        self._full_at = self._next_full_time()
+        self._want_full = False
+        self._wake = threading.Event()
+        m = self._manifest()
+        self._publish(m, m["order"])
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def refresh(self):
+        """Copy the whole album again now (picks up edits)."""
+        self._want_full = True
+        self._wake.set()
+
+    @classmethod
+    def _next_full_time(cls):
+        from datetime import timedelta
+        now = datetime.now()
+        t = now.replace(hour=cls.FULL_HOUR, minute=0, second=0, microsecond=0)
+        return (t if t > now else t + timedelta(days=1)).timestamp()
+
+    @staticmethod
+    def _manifest():
+        try:
+            m = json.load(open(PHOTO_MANIFEST, encoding="utf-8"))
+            if isinstance(m.get("items"), dict) and isinstance(m.get("order"), list):
+                return m
+        except Exception:
+            pass
+        return {"album": None, "items": {}, "order": []}
+
+    @staticmethod
+    def _save(m):
+        tmp = PHOTO_MANIFEST + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        os.replace(tmp, PHOTO_MANIFEST)
+
+    @staticmethod
+    def _drop(m, key):
+        """Delete a photo file unless another item in the album still uses it."""
+        if key and key not in m["items"].values():
+            try:
+                os.remove(os.path.join(PHOTO_DIR, key + ".jpg"))
+            except OSError:
+                pass
+
+    def _publish(self, m, order):
+        import hashlib
+        self.keys = [m["items"][i] for i in order if i in m["items"]]
+        self.ver = hashlib.sha1(",".join(self.keys).encode()).hexdigest()[:12]
+
+    @staticmethod
+    def _osa(script, args, timeout):
+        try:
+            p = subprocess.run(["osascript", "-e", script, *args], capture_output=True,
+                               encoding="utf-8", errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "", "timed out (is macOS asking for permission on the Mac?)"
+        if p.returncode != 0:
+            err = p.stderr.strip()
+            if "-1743" in err or "Not authorized" in err:
+                return "", ("Allow DeskDeck to control Photos: System Settings → Privacy & Security → "
+                            "Automation → Python → Photos")
+            return "", err.split("execution error:")[-1].strip() or "Photos didn't answer"
+        return p.stdout.strip(), None
+
+    def status(self, album):
+        return {"album": album, "ver": self.ver, "count": len(self.keys), "progress": self.progress,
+                "syncing": self.syncing or (bool(album) and album != self._album), "error": self.error}
+
+    def _loop(self):
+        self._wake.wait(15)
+        while True:
+            self._wake.clear()
+            album = bed_config().get("album")
+            full = self._want_full or time.time() >= self._full_at
+            if album and (full or album != self._album or time.time() >= self._next):
+                if full:
+                    self._want_full, self._full_at = False, self._next_full_time()
+                try:
+                    self._sync(album, full)
+                except Exception as e:
+                    print("photos error:", e, flush=True)
+                    self.error = f"photo sync failed ({e})"
+                self._album, self._next = album, time.time() + 3 * 3600
+            self._wake.wait(30)
+
+    def _sync(self, album, full=False):
+        import hashlib
+        import tempfile
+        self.syncing = True
+        was_running = app_running("Photos")
+        try:
+            out, err = self._osa(_PHOTOS_LIST, [album], 180)
+            if err:
+                self.error = err
+                return
+            if out == "ERR:notfound":
+                self.error = f'No album called "{album}" in Photos on the Mac'
+                return
+            ids = [pid for pid, _, fn in (line.partition("\t") for line in out.splitlines())
+                   if pid and not fn.lower().endswith(VIDEO_EXT)]
+            os.makedirs(PHOTO_DIR, exist_ok=True)
+            for f in os.listdir(PHOTO_DIR):   # left over from an interrupted copy
+                if f.startswith(".tmp-"):
+                    os.remove(os.path.join(PHOTO_DIR, f))
+            m = self._manifest()
+            if m["album"] != album:   # a different album: start over
+                old = list(m["items"].values())
+                m = {"album": album, "items": {}, "order": []}
+                for k in old:
+                    self._drop(m, k)
+            keep = set(ids)
+            for pid in [p for p in m["items"] if p not in keep]:   # removed from the album
+                self._drop(m, m["items"].pop(pid))
+            m["order"] = ids
+            self._save(m)
+            self._publish(m, ids)
+            self.error = None
+            todo = ids if full else [pid for pid in ids if pid not in m["items"]]
+            self.progress = [0, len(todo)] if todo else None
+            for s in range(0, len(todo), 10):
+                batch = todo[s:s + 10]
+                tmp = tempfile.mkdtemp(prefix="deskdeck-photos-")
+                try:
+                    for k in range(1, len(batch) + 1):
+                        os.mkdir(os.path.join(tmp, str(k)))
+                    _, err = self._osa(_PHOTOS_EXPORT, [tmp, *batch], 300 * len(batch) + 60)
+                    if err:
+                        self.error = err
+                        return
+                    for k, pid in enumerate(batch, 1):
+                        files = sorted(os.listdir(os.path.join(tmp, str(k))))
+                        src = next((f for f in files if not f.lower().endswith(VIDEO_EXT)), None)
+                        if not src:
+                            continue   # couldn't be exported: an existing copy stays
+                        fd, out_jpg = tempfile.mkstemp(prefix=".tmp-", suffix=".jpg", dir=PHOTO_DIR)
+                        os.close(fd)
+                        p = subprocess.run(["sips", "-Z", "2048", "-s", "format", "jpeg", "-s", "formatOptions", "82",
+                                            os.path.join(tmp, str(k), src), "--out", out_jpg],
+                                           capture_output=True, timeout=60)
+                        if p.returncode != 0 or not os.path.getsize(out_jpg):
+                            os.remove(out_jpg)
+                            continue
+                        key = hashlib.sha1(open(out_jpg, "rb").read()).hexdigest()[:12]
+                        os.replace(out_jpg, os.path.join(PHOTO_DIR, key + ".jpg"))
+                        old, m["items"][pid] = m["items"].get(pid), key
+                        if old != key:
+                            self._drop(m, old)   # the photo was edited: remove the old copy
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                self.progress = [min(s + 10, len(todo)), len(todo)]
+                self._save(m)
+                self._publish(m, ids)
+        finally:
+            if not was_running and app_running("Photos"):
+                osa('tell application "Photos" to quit')
+            self.syncing, self.progress = False, None
 
 
 # --------------------------------------------------------------- Claude Code
@@ -881,7 +1252,20 @@ class Claude:
 
 STATS = Stats()
 CLAUDE = Claude()
+WEATHER = Weather()
+PHOTOS = Photos()
 _np_cache = {"t": 0, "v": None, "vol": None}
+
+
+def button_view(b):
+    """What the iPad needs to draw a button."""
+    src = icon_source(b)
+    v = {**{k: b.get(k) for k in ("id", "label", "icon", "color", "type")},
+         "logo": icon_key(src) if src else None,
+         "logoWeb": bool(src) and src[0] == "web"}
+    if b.get("type") == "ipad":   # opened by the iPad itself, e.g. shortcuts://run-shortcut?name=Lock%20iPad
+        v["url"] = b.get("url")
+    return v
 
 
 def state():
@@ -895,11 +1279,13 @@ def state():
         "media": _np_cache["v"],
         "volume": _np_cache["vol"],
         "claude": CLAUDE.snapshot(),
-        "shortcuts": [{**{k: b.get(k) for k in ("id", "label", "icon", "color", "type")},
-                       "logo": icon_key(src) if (src := icon_source(b)) else None,
-                       "logoWeb": bool(src) and src[0] == "web"}
-                      for b in sc.get("buttons", [])],
+        "shortcuts": [button_view(b) for b in sc.get("buttons", [])],
         "shortcuts_error": sc.get("error"),
+        "bed": {
+            "buttons": [button_view(b) for b in bed_buttons(sc)],
+            "weather": WEATHER.data,
+            "photos": PHOTOS.status(bed_config(sc).get("album")),
+        },
     }
 
 
@@ -909,6 +1295,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def setup(self):
+        import ssl
+        if isinstance(self.request, ssl.SSLSocket):   # TLS handshake here, in this connection's own thread
+            self.request.settimeout(15)
+            self.request.do_handshake()
+            self.request.settimeout(None)
+        super().setup()
 
     def _send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else body.encode()
@@ -938,13 +1332,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, "<h2 style='font-family:sans-serif'>Open the link printed by "
                                        "server.py on your Mac (it includes the access key).</h2>",
                                   "text/html")
-            html = open(os.path.join(HERE, "index.html"), "rb").read()
+            # the manifest link carries the key, so a Home Screen icon opens with it (the app has its own cookies)
+            html = open(os.path.join(HERE, "index.html"), "rb").read().replace(
+                b'href="/manifest.json"', f'href="/manifest.json?k={TOKEN}"'.encode())
             return self._send(200, html, "text/html; charset=utf-8", {
+                "Set-Cookie": f"dd={TOKEN}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"})
+        if u.path == "/DeskDeck.crt":   # the public certificate the iPad installs; never the private key
+            if not os.path.exists(CA_DER):
+                return self._send(404, '{"error":"https is off"}')
+            return self._send(200, open(CA_DER, "rb").read(), "application/x-x509-ca-cert",
+                              {"Access-Control-Allow-Origin": "*"})
+        if u.path == "/setup":
+            if not self._authed(q):
+                return self._send(401, "<h2 style='font-family:sans-serif'>Open the setup link printed by "
+                                       "server.py on your Mac (it includes the access key).</h2>", "text/html")
+            return self._send(200, setup_page(LAN_IP), "text/html; charset=utf-8", {
                 "Set-Cookie": f"dd={TOKEN}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"})
         if u.path == "/manifest.json":
             return self._send(200, json.dumps({
                 "name": "DeskDeck", "short_name": "DeskDeck", "display": "standalone",
-                "background_color": "#000000", "theme_color": "#000000", "start_url": "/"}))
+                "background_color": "#000000", "theme_color": "#000000",
+                "start_url": f"/?k={TOKEN}" if self._authed(q) else "/", "scope": "/"}))
         if u.path == "/api/state":
             if not self._authed(q):
                 return self._send(401, '{"error":"unauthorized"}')
@@ -953,12 +1361,25 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/icon":   # ?id=<button id>&v=<key>; v changes when the logo's source does
             if not self._authed(q):
                 return self._send(401, '{"error":"unauthorized"}')
-            btn = next((b for b in load_shortcuts().get("buttons", []) if b.get("id") == q.get("id", [""])[0]), None)
+            btn = find_button(load_shortcuts(), q.get("id", [""])[0])
             data = icon_png(btn) if btn else None
             if not data:
                 return self._send(404, '{"error":"no logo"}')
             ctype = "image/png" if data[:4] == b"\x89PNG" else "image/x-icon" if data[:4] == b"\0\0\1\0" else "image/jpeg"
             return self._send(200, data, ctype, {"Cache-Control": "private, max-age=604800"})
+        if u.path == "/api/photos":   # the Bed page slideshow's photos, in album order
+            if not self._authed(q):
+                return self._send(401, '{"error":"unauthorized"}')
+            return self._send(200, json.dumps({"ver": PHOTOS.ver, "keys": PHOTOS.keys}))
+        if u.path == "/api/photo":   # ?n=<key>
+            if not self._authed(q):
+                return self._send(401, '{"error":"unauthorized"}')
+            key = q.get("n", [""])[0]
+            path = os.path.join(PHOTO_DIR, key + ".jpg")
+            if not re.fullmatch(r"[0-9a-f]{12}", key) or not os.path.exists(path):
+                return self._send(404, '{"error":"no such photo"}')
+            return self._send(200, open(path, "rb").read(), "image/jpeg",
+                              {"Cache-Control": "private, max-age=604800"})
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):
@@ -982,8 +1403,8 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         try:
             if u.path == "/api/run":
-                btn = next((b for b in load_shortcuts().get("buttons", []) if b.get("id") == body.get("id")), None)
-                if not btn:
+                btn = find_button(load_shortcuts(), body.get("id"))
+                if not btn or btn.get("type") == "empty":
                     return self._send(404, '{"error":"no such shortcut"}')
                 run_shortcut(btn)
             elif u.path == "/api/media":
@@ -994,6 +1415,150 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send(500, json.dumps({"error": str(e)}))
         self._send(200, '{"ok":true}')
+
+
+# --------------------------------------------------------------- https
+# Safari only lets a page keep the screen on (Wake Lock) when it's served over https. DeskDeck makes its own
+# certificate authority once (the iPad trusts it after a one-time install from /setup) and a certificate for
+# this Mac signed by it, renewed by itself when the Mac's address changes or it nears expiry.
+TLS_DIR = os.path.join(HERE, ".tls")
+OPENSSL = "/usr/bin/openssl"   # ships with macOS
+CA_PEM, CA_KEY, CA_DER = (os.path.join(TLS_DIR, f) for f in ("ca.pem", "ca.key", "DeskDeck.crt"))
+SRV_PEM, SRV_KEY, SRV_META = (os.path.join(TLS_DIR, f) for f in ("server.pem", "server.key", "server.json"))
+_TLS_CNF = """[req]
+distinguished_name = dn
+[dn]
+[ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+[srv]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = {sans}
+authorityKeyIdentifier = keyid, issuer
+"""
+
+
+def host_name():
+    return socket.gethostname().replace(".local", "")
+
+
+def mdns_name():
+    """This Mac's Bonjour name, e.g. Andrews-Mac-mini.local (stays the same when its IP address changes)."""
+    return (run(["scutil", "--get", "LocalHostName"]).strip() or host_name()) + ".local"
+
+
+def ensure_tls(ip):
+    """(cert, key) paths for the https server, made or renewed as needed; None if openssl isn't usable."""
+    def ossl(*args):
+        p = subprocess.run([OPENSSL, *args], capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            raise RuntimeError((p.stderr.strip().splitlines() or ["openssl failed"])[-1])
+
+    want = {"names": sorted({mdns_name().lower(), "localhost"}), "ips": sorted({ip, "127.0.0.1"})}
+    try:
+        os.makedirs(TLS_DIR, mode=0o700, exist_ok=True)
+        cnf = os.path.join(TLS_DIR, "openssl.cnf")
+        with open(cnf, "w") as f:
+            f.write(_TLS_CNF.format(sans=", ".join([f"DNS:{n}" for n in want["names"]] +
+                                                   [f"IP:{i}" for i in want["ips"]])))
+        if not (os.path.exists(CA_PEM) and os.path.exists(CA_KEY)):
+            ossl("req", "-x509", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "3650",
+                 "-keyout", CA_KEY, "-out", CA_PEM, "-subj", f"/CN=DeskDeck {host_name()} local CA",
+                 "-config", cnf, "-extensions", "ca")
+            ossl("x509", "-in", CA_PEM, "-outform", "der", "-out", CA_DER)
+            for f in (SRV_PEM, SRV_META):
+                if os.path.exists(f):
+                    os.remove(f)
+        try:
+            meta = json.load(open(SRV_META))
+        except Exception:
+            meta = {}
+        if not os.path.exists(SRV_PEM) or meta.get("sans") != want or time.time() > meta.get("expires", 0) - 30 * 86400:
+            csr = os.path.join(TLS_DIR, "server.csr")
+            ossl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-keyout", SRV_KEY, "-out", csr,
+                 "-subj", f"/CN={mdns_name()}", "-config", cnf)
+            # 800 days: iPadOS refuses server certificates valid for longer than 825
+            ossl("x509", "-req", "-in", csr, "-CA", CA_PEM, "-CAkey", CA_KEY, "-sha256", "-days", "800",
+                 "-set_serial", str(int.from_bytes(os.urandom(8), "big")), "-out", SRV_PEM,
+                 "-extfile", cnf, "-extensions", "srv")
+            os.remove(csr)
+            with open(SRV_META, "w") as f:
+                json.dump({"sans": want, "expires": time.time() + 800 * 86400}, f)
+        for f in (CA_KEY, SRV_KEY):
+            os.chmod(f, 0o600)
+        return SRV_PEM, SRV_KEY
+    except Exception as e:
+        print(f"https is off ({e}); the iPad can't keep its screen on without it", flush=True)
+        return None
+
+
+_SETUP_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>DeskDeck setup</title>
+<style>
+  body { margin: 0; background: #0b0b10; color: #f4f2ef; font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 22px 60px; }
+  h1 { font-size: 28px; margin: 0 0 6px; } p { color: rgba(255,255,255,.7); margin: 0 0 14px; }
+  ol { padding: 0; margin: 24px 0 0; list-style: none; counter-reset: s; }
+  li { counter-increment: s; position: relative; padding: 16px 18px 16px 58px; margin-bottom: 12px;
+       background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 18px; }
+  li::before { content: counter(s); position: absolute; left: 16px; top: 15px; width: 28px; height: 28px;
+       border-radius: 50%; background: #ffa94d; color: #1b1206; font-weight: 700; text-align: center; line-height: 28px; }
+  b { color: #fff; } small { color: rgba(255,255,255,.55); }
+  a.btn { display: inline-block; margin-top: 10px; padding: 10px 18px; border-radius: 999px; background: #f4f2ef;
+       color: #0b0b10; font-weight: 600; text-decoration: none; }
+  a.alt { color: #6aa8ff; word-break: break-all; }
+  #trust { font-weight: 600; } #trust.ok { color: #4cd98a; } #trust.no { color: #ffc04d; }
+</style></head><body><main>
+<h1>Keep the iPad's screen on</h1>
+<p>Safari only lets DeskDeck keep the screen on over a secure link. Do this once, in <b>Safari</b> on the iPad.</p>
+<ol>
+  <li><b>Download DeskDeck's certificate.</b> Tap <b>Allow</b>, then <b>Close</b>.<br>
+    <a class="btn" href="/DeskDeck.crt">Download certificate</a></li>
+  <li><b>Install it.</b> Open <b>Settings → General → VPN &amp; Device Management</b>, tap
+    <b>DeskDeck {host} local CA</b>, then <b>Install</b>.</li>
+  <li><b>Trust it.</b> Open <b>Settings → General → About → Certificate Trust Settings</b> and turn on
+    <b>DeskDeck {host} local CA</b>.<br><span id="trust" class="no">Checking…</span></li>
+  <li><b>Open the secure link</b>, then tap <b>Share → Add to Home Screen</b>. Delete the old DeskDeck icon.<br>
+    <a class="btn" href="{link}">Open secure DeskDeck</a><br>
+    <small>If that doesn't open, try <a class="alt" href="{link_ip}">this link with the Mac's address</a>.</small></li>
+  <li>In <b>Settings → Display &amp; Brightness → Auto-Lock</b>, choose a short time such as <b>1 Minute</b>.
+    DeskDeck keeps the screen on while it's open; when the iPad is locked, the screen turns off.</li>
+</ol>
+<p style="margin-top:24px"><small>The certificate is made on your Mac and only vouches for DeskDeck on this Mac.
+Its private key never leaves the Mac. To remove it later: Settings → General → VPN &amp; Device Management.</small></p>
+</main><script>
+const t = document.getElementById('trust');
+async function check() {   // loads only if the iPad trusts the certificate
+  try { await fetch('{origin}/DeskDeck.crt', {mode: 'no-cors', cache: 'no-store'});
+        t.textContent = '✓ This iPad trusts the certificate.'; t.className = 'ok'; }
+  catch { t.textContent = 'Not trusted yet. This updates by itself.'; t.className = 'no'; setTimeout(check, 3000); }
+}
+check();
+</script></body></html>"""
+
+
+def setup_page(ip):
+    def fill(s, **kw):
+        for k, v in kw.items():
+            s = s.replace("{" + k + "}", v)
+        return s
+    import html
+    origin = f"https://{mdns_name()}:{TLS_PORT}"
+    return fill(_SETUP_HTML, host=html.escape(host_name()), origin=origin,
+                link=f"{origin}/?k={TOKEN}", link_ip=f"https://{ip}:{TLS_PORT}/?k={TOKEN}")
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        import sys
+        if isinstance(sys.exc_info()[1], OSError):   # dropped connections, and TLS from a device that
+            return                                       # doesn't trust the certificate yet
+        super().handle_error(request, client_address)
 
 
 def lan_ip():
@@ -1010,11 +1575,30 @@ def lan_ip():
     return "127.0.0.1"
 
 
+LAN_IP = "127.0.0.1"
+
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    ip = lan_ip()
+    srv = QuietServer(("0.0.0.0", PORT), Handler)
+    ip = LAN_IP = lan_ip()
+    https_on = False
+    tls = ensure_tls(ip)
+    if tls:
+        import ssl
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*tls)
+            tsrv = QuietServer(("0.0.0.0", TLS_PORT), Handler)
+            tsrv.socket = ctx.wrap_socket(tsrv.socket, server_side=True, do_handshake_on_connect=False)
+            threading.Thread(target=tsrv.serve_forever, daemon=True).start()
+            https_on = True
+        except (OSError, ssl.SSLError) as e:
+            print(f"https is off (port {TLS_PORT}: {e})", flush=True)
     print("DeskDeck is running.\n", flush=True)
-    print(f"  On the iPad open:  http://{ip}:{PORT}/?k={TOKEN}", flush=True)
+    if https_on:
+        print(f"  On the iPad open:  https://{mdns_name()}:{TLS_PORT}/?k={TOKEN}", flush=True)
+        print(f"  First time, set up the iPad in Safari:  http://{ip}:{PORT}/setup?k={TOKEN}", flush=True)
+    else:
+        print(f"  On the iPad open:  http://{ip}:{PORT}/?k={TOKEN}", flush=True)
     print(f"  On this Mac:       http://127.0.0.1:{PORT}/?k={TOKEN}\n", flush=True)
     print("  Then in Safari: Share -> Add to Home Screen.  Ctrl+C to stop.", flush=True)
     try:

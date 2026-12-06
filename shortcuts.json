@@ -1,5 +1,5 @@
 {
-  "_help": "Edit these buttons; the iPad updates within 2 seconds. types: keys (e.g. cmd+shift+4), app, url, shortcut (an Apple Shortcuts name), text (types it), shell (runs a command on the Mac). 'keys' and 'text' need Accessibility permission for Python (the background service) (System Settings > Privacy & Security > Accessibility). app, url, shortcut and shell buttons work without it. Empty slots: replace {\"id\": \"slot-N\", \"type\": \"empty\"} with a real button. '_examples' holds the buttons you removed, ready to copy back.",
+  "_help": "Edit these buttons; the iPad updates within 2 seconds. types: keys (e.g. cmd+shift+4), app, url, shortcut (an Apple Shortcuts name), text (types it), shell (runs a command on the Mac). 'keys' and 'text' need Accessibility permission for Python (the background service) (System Settings > Privacy & Security > Accessibility). app, url, shortcut and shell buttons work without it. Empty slots: replace {\"id\": \"slot-N\", \"type\": \"empty\"} with a real button. '_examples' holds the buttons you removed, ready to copy back. Bed page (third page): 'bed.album' is the Photos album for the slideshow; 'bed.units' is celsius or fahrenheit; weather uses the Mac's location from its IP unless you add \"city\" (e.g. \"Yangon\") or \"lat\"/\"lon\"; 'bed.buttons' holds 4 buttons: an id from 'buttons' (e.g. \"lock\") or a full button like the ones above. Type 'ipad' opens its 'url' on the iPad instead of the Mac; 'shortcuts://run-shortcut?name=Lock%20iPad' runs the iPad's Shortcuts shortcut named Lock iPad. Type 'refresh-photos' copies the Bed album again right away (picks up edited photos; it also happens every night at 11 PM).",
   "buttons": [
     {
       "id": "lock",
@@ -134,6 +134,33 @@
       "color": "#fbbc05"
     }
   ],
+  "bed": {
+    "album": "≥≤❤️",
+    "units": "celsius",
+    "buttons": [
+      {
+        "id": "lock-ipad",
+        "label": "Lock iPad",
+        "icon": "🔒",
+        "type": "ipad",
+        "url": "shortcuts://run-shortcut?name=Lock%20iPad",
+        "color": "#e5484d"
+      },
+      {
+        "id": "refresh-photos",
+        "label": "Refresh photos",
+        "icon": "🔄",
+        "type": "refresh-photos",
+        "logo": "Photos",
+        "color": "#4cd98a"
+      },
+      "sleep",
+      {
+        "id": "bed-4",
+        "type": "empty"
+      }
+    ]
+  },
   "_examples": [
     {
       "id": "screenshot",

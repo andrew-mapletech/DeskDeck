@@ -194,11 +194,13 @@ def install_service():
             wait_until(lambda: port_owner() is None, 10)
         else:
             fail(f"Port {PORT} is used by another program: {cmd}\n"
-                 f"    Run with a different port, e.g.  DESKDECK_PORT=8771 python3 install.py")
+                 f"    Run with a different port, e.g.  DESKDECK_PORT=8780 python3 install.py")
 
     env = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
     if "DESKDECK_PORT" in os.environ:
         env["DESKDECK_PORT"] = str(PORT)
+    if "DESKDECK_TLS_PORT" in os.environ:
+        env["DESKDECK_TLS_PORT"] = os.environ["DESKDECK_TLS_PORT"]
     plist = {
         "Label": LABEL,
         "ProgramArguments": [python, SERVER],
@@ -294,6 +296,8 @@ def finish(needs_access):
                     "developers,\n      then Develop → Allow JavaScript from Apple Events")
     todo.append("The first time you use Now Playing or a button, macOS asks to let Python control that app.\n"
                 "      Click Allow. (If you missed it: System Settings → Privacy & Security → Automation → Python)")
+    todo.append("The Bed page's slideshow asks to let Python control Photos (it copies the album named under\n"
+                "      \"bed\" in shortcuts.json). Click Allow.")
     if needs_access:
         todo.append("For keys/text buttons: System Settings → Privacy & Security → Accessibility → turn on Python\n"
                     f"      (the one at {python})")
@@ -305,8 +309,9 @@ def finish(needs_access):
     step("Open it on the iPad")
     tok = token()
     if tok:
-        print(f"  {B}http://{lan_ip()}:{PORT}/?k={tok}{X}")
-        print("  Open that in Safari on the iPad (same Wi-Fi), then Share → Add to Home Screen.")
+        print(f"  {B}http://{lan_ip()}:{PORT}/setup?k={tok}{X}")
+        print("  Open that in Safari on the iPad (same Wi-Fi). It installs DeskDeck's certificate, so the iPad")
+        print("  can keep its screen on, and gives you the secure link to add to the Home Screen.")
     else:
         warn(f"No access key yet. It's printed in {LOG} once DeskDeck starts.")
     print(f"\n  Log: {LOG.replace(os.path.expanduser('~'), '~')}")

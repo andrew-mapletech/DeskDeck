@@ -25,6 +25,7 @@
 | 🔔 **"Needs you" alerts** | A banner and a chime when a Claude Code session is waiting for your permission or answer. |
 | 🎛️ **Shortcut deck** | Buttons that open apps, links, keystrokes, Apple Shortcuts, shell commands, or lock the Mac. Press an app button again to hide the app. |
 | 🎧 **Now Playing** | Spotify, Music, and YouTube / SoundCloud / Spotify Web in Brave, Chrome, Edge, Arc or Safari. Play/pause, skip and volume. |
+| 🌙 **Bed page** | A third page for the nightstand: a big clock, the weather, this month's calendar, a slideshow from a Photos album, and four buttons of your own. |
 | 🔁 **Runs 24/7** | A background service that starts at login and restarts itself if it stops. |
 
 <p align="center">
@@ -33,8 +34,19 @@
 
 <p align="center">
   <img src="docs/alert.png" alt="Alert banner: billing — Claude needs your permission to use Bash" width="100%">
-  <br><sub>When a Claude Code session needs you, a banner appears on both pages and the iPad chimes.</sub>
+  <br><sub>When a Claude Code session needs you, a banner appears on every page and the iPad chimes.</sub>
 </p>
+
+<p align="center">
+  <img src="docs/bed.png" alt="Bed page: a big clock, the weather, this month's calendar, a photo slideshow and four buttons" width="100%">
+  <br><sub>The Bed page, for the nightstand. The photo here is a drawn stand-in; yours come from an album in Photos.</sub>
+</p>
+
+## What's new
+
+- **Bed page.** A third page with a big clock, the weather from [Open-Meteo](https://open-meteo.com), this month's calendar, a slideshow from a Photos album, and four buttons of your own. See [Bed page](#bed-page).
+- **The screen stays on, and the iPad can still lock.** DeskDeck now also runs over `https` with its own certificate, so Safari lets it keep the screen awake. Auto-Lock can stay short: when you lock the iPad, the screen turns off as usual. The installer's link opens a setup page that installs the certificate in four taps.
+- **New button types.** `ipad` opens a link on the iPad itself (for example, an iPad shortcut that locks the iPad), and `refresh-photos` copies the Bed page's album again straight away.
 
 ## Quick start
 
@@ -52,10 +64,13 @@ The installer:
 - warns about shortcut buttons whose apps aren't installed
 - prints the one-time permission steps and **the link to open on the iPad**
 
-On the iPad, open that link in Safari and tap **Share → Add to Home Screen**. Set **Settings → Display & Brightness → Auto-Lock → Never**, then tap the dashboard once so it can keep the screen awake and play the alert chime.
+On the iPad, open that link in Safari. It's a setup page that installs DeskDeck's own certificate in four taps and then gives you DeskDeck's secure (`https`) link. Open that and tap **Share → Add to Home Screen**. Set **Settings → Display & Brightness → Auto-Lock** to a short time such as **1 Minute**, then tap the dashboard once so it can play the alert chime. While DeskDeck is open it keeps the screen on by itself, and when you lock the iPad the screen turns off after that minute.
+
+> [!NOTE]
+> Safari only lets a page keep the screen on when it's served over `https`, which is why DeskDeck makes a certificate. It's created on your Mac in `.tls/`, only vouches for DeskDeck on that Mac, and its private key never leaves it. DeskDeck answers on two ports: `8770` (plain `http`, for the setup page and the Claude Code hooks) and `8771` (`https`, for the iPad).
 
 > [!TIP]
-> Moving to a new Mac or a new folder? Copy the folder, including the hidden `.token` file so the iPad link keeps working, and run `python3 install.py` again.
+> Moving to a new Mac or a new folder? Copy the folder, including the hidden `.token` file and `.tls` folder so the iPad link and certificate keep working, and run `python3 install.py` again.
 
 | Command | What it does |
 |---|---|
@@ -75,6 +90,8 @@ Edit [`shortcuts.json`](shortcuts.json). The iPad picks up changes within 2 seco
 | `text` | `text` | Types the text into the front app. |
 | `shortcut` | `shortcut` | The name of an Apple Shortcuts shortcut. |
 | `shell` | `command` | Any command, run on the Mac. |
+| `ipad` | `url` | Opens the link on the iPad, not the Mac. `"shortcuts://run-shortcut?name=Lock%20iPad"` runs the iPad shortcut **Lock iPad** (make it in the Shortcuts app with the **Lock Screen** action). |
+| `refresh-photos` | | Copies the Bed page's album again right away, to pick up edited photos. |
 | `lock` | | Locks the Mac like <kbd>⌃</kbd><kbd>⌘</kbd><kbd>Q</kbd>. The display stays on. |
 | `empty` | | A placeholder slot. |
 
@@ -86,6 +103,27 @@ Edit [`shortcuts.json`](shortcuts.json). The iPad picks up changes within 2 seco
 
 `_examples` in the same file holds ready-made buttons (Screenshot, Spotlight, Mission Control, switch desktops…) to copy into `buttons`.
 
+## Bed page
+
+The third page is for beside the bed. It shows a big clock, the weather, the month, a slideshow from an album in the Photos app, and four buttons. Set it up in the `bed` block of `shortcuts.json`:
+
+```json
+"bed": {
+  "album": "Bedside",
+  "units": "celsius",
+  "buttons": ["lock", "sleep", {"id": "bed-3", "type": "empty"}, {"id": "bed-4", "type": "empty"}]
+}
+```
+
+| key | what it does |
+|---|---|
+| `album` | The name of an album in Photos (albums inside folders work too). DeskDeck copies its photos into `.photos/`, resized to 2048 px. New and removed photos are picked up every 3 hours. Edited photos are picked up when the whole album is copied again: every night at 11 PM, or straight away with a `refresh-photos` button. Videos are skipped. Copying a big album takes a few minutes. |
+| `units` | `celsius` or `fahrenheit`. |
+| `city`, or `lat` and `lon` | Where the weather is for. Leave them out to use the Mac's location, found from its internet address. Weather comes from [Open-Meteo](https://open-meteo.com) and needs no account. |
+| `buttons` | Four buttons. Each is the `id` of a button from `buttons` (`"lock"`), a full button written the same way, or `{"id": "bed-1", "type": "empty"}` for an empty slot. |
+
+The photos change every 20 seconds, in shuffled order, and only while the Bed page is showing.
+
 ## One-time permissions
 
 macOS asks the first time DeskDeck does each thing. The installer prints this list for your Mac.
@@ -95,6 +133,7 @@ macOS asks the first time DeskDeck does each thing. The installer prints this li
 | Now Playing in **Brave / Chrome / Edge / Arc** | In the browser: **View → Developer → Allow JavaScript from Apple Events** |
 | Now Playing in **Safari** | **Settings → Advanced → Show features for web developers**, then **Develop → Allow JavaScript from Apple Events** |
 | Controlling Spotify, Music and browsers | Click **Allow** when asked. You can change it later in **System Settings → Privacy & Security → Automation → Python**. |
+| The Bed page slideshow | Click **Allow** when asked to let Python control **Photos** (**System Settings → Privacy & Security → Automation → Python → Photos**). |
 | `keys` and `text` buttons | **System Settings → Privacy & Security → Accessibility → Python** |
 | The iPad reaching the Mac | Click **Allow** if macOS asks whether Python may accept incoming connections. |
 
@@ -121,9 +160,9 @@ Changes to `index.html` or `shortcuts.json` don't need a restart. Just reload th
 
 ```
 deskdeck/
-├── server.py           # HTTP server: stats, Claude Code, Now Playing, shortcuts
+├── server.py           # HTTP server: stats, Claude Code, Now Playing, shortcuts, Bed page
 ├── index.html          # the iPad web app (single file, no build step)
-├── shortcuts.json      # your buttons
+├── shortcuts.json      # your buttons and the Bed page settings
 ├── install.py          # all-in-one installer
 ├── install_hooks.py    # adds or removes the Claude Code hooks
 ├── start-deskdeck.command
@@ -133,5 +172,5 @@ deskdeck/
 ## Good to know
 
 - Anyone on your Wi-Fi with the full link (`?k=…`) can press your buttons. To change the key, delete `.token` and restart. For access away from home, use Tailscale rather than opening port 8770.
-- Run on a different port with `DESKDECK_PORT=8771 python3 install.py`.
+- Run on different ports with `DESKDECK_PORT=8780 python3 install.py` (the `https` port is the next one up; set `DESKDECK_TLS_PORT` to choose it yourself).
 - The `lock` button uses a macOS function Apple doesn't document. If a future macOS removes it, the button falls back to turning the display off, which still locks if your Mac requires a password straight away.

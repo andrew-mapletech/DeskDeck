@@ -7,3 +7,10 @@ __pycache__/
 
 # button logos cached from the Mac's apps
 .icons/
+
+# Bed page: photos exported from the Photos album, and the Mac's location for the weather
+.photos/
+.weather-loc.json
+
+# https certificate made on this Mac (keep it when moving Macs so the iPad stays trusted)
+.tls/
