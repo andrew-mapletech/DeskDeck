@@ -491,7 +491,12 @@ function renderButtons(el, list, where) {
       img.src = `/api/icon?id=${encodeURIComponent(s.id)}&v=${s.logo}`;
     }
     if (s.type === 'ipad') {   // runs on the iPad: opens the link here (e.g. an Apple Shortcuts shortcut)
-      b.onclick = () => { if (s.url) location.href = s.url; else toast(`${s.label}: add a "url" in shortcuts.json`); };
+      b.onclick = () => {
+        if (!s.url) return toast(`${s.label}: add a "url" in shortcuts.json`);
+        // run an iPad shortcut, then have Shortcuts come straight back to this page
+        const m = s.url.match(/^shortcuts:\/\/run-shortcut\?(.*)$/);
+        location.href = m ? `shortcuts://x-callback-url/run-shortcut?${m[1]}&x-success=${encodeURIComponent(location.href)}` : s.url;
+      };
       el.appendChild(b); return;
     }
     b.onclick = async () => {

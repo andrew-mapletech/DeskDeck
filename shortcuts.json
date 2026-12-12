@@ -152,7 +152,7 @@
         "label": "Roku off",
         "icon": "📺",
         "type": "shell",
-        "command": "ROKU=192.168.2.103; curl -s -m 3 -d '' http://$ROKU:8060/keypress/Home; sleep 1; curl -s -m 3 -d '' http://$ROKU:8060/keypress/PowerOff",
+        "command": "ROKU=192.168.2.103; curl -fsS -m 3 -d '' http://$ROKU:8060/keypress/Home || echo 'roku-off: the Roku refused or did not answer (Roku: Settings > System > Advanced system settings > Control by mobile apps > Network access > Permissive)'; sleep 1; curl -s -m 3 -d '' http://$ROKU:8060/keypress/PowerOff",
         "color": "#6f3cc3"
       }
     ]
