@@ -296,6 +296,8 @@ def finish(needs_access):
                     "developers,\n      then Develop → Allow JavaScript from Apple Events")
     todo.append("The first time you use Now Playing or a button, macOS asks to let Python control that app.\n"
                 "      Click Allow. (If you missed it: System Settings → Privacy & Security → Automation → Python)")
+    todo.append("The Bed page shows your reminders: when the Mac asks to let Python control Reminders,\n"
+                "      click Allow.")
     if needs_access:
         todo.append("For keys/text buttons: System Settings → Privacy & Security → Accessibility → turn on Python\n"
                     f"      (the one at {python})")

@@ -717,7 +717,7 @@ class Weather:
             "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
             "temperature_unit": units,
             "current": "temperature_2m,apparent_temperature,weather_code,is_day",
-            "daily": "temperature_2m_max,temperature_2m_min",
+            "daily": "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset",
             "hourly": "temperature_2m,weather_code,is_day"}))
         cur, day, hr = d["current"], d["daily"], d["hourly"]
         hour_now = cur["time"][:13]   # local time, e.g. "2026-12-06T21"
@@ -727,6 +727,10 @@ class Weather:
             "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
             "code": cur["weather_code"], "is_day": bool(cur["is_day"]),
             "hi": round(day["temperature_2m_max"][0]), "lo": round(day["temperature_2m_min"][0]),
+            "rain": day["precipitation_probability_max"][0],
+            "now": cur["time"], "sunrise": day["sunrise"][:2], "sunset": day["sunset"][:2],
+            "tomorrow": {"hi": round(day["temperature_2m_max"][1]), "lo": round(day["temperature_2m_min"][1]),
+                         "code": day["weather_code"][1], "rain": day["precipitation_probability_max"][1]},
             "next_hours": [{"t": hr["time"][i][11:16], "temp": round(hr["temperature_2m"][i]),
                             "code": hr["weather_code"][i], "is_day": bool(hr["is_day"][i])} for i in nxt],
             "updated": time.time(), "error": None,
@@ -748,6 +752,56 @@ class Weather:
                         self.data = {"error": f"weather unavailable ({e})"}
                     self._next = time.time() + 120
             time.sleep(10)
+
+
+# --------------------------------------------------------------- Bed page: reminders
+_REMINDERS_JXA = r"""
+const R = Application('Reminders'), out = [];
+R.lists().forEach(l => {
+  const rs = l.reminders.whose({completed: false});
+  const ids = rs.id(), names = rs.name(), due = rs.dueDate(), flag = rs.flagged(), ln = l.name();
+  for (let i = 0; i < ids.length; i++)
+    out.push({id: ids[i], title: names[i], due: due[i] ? due[i].toISOString() : null, flagged: !!flag[i], list: ln});
+});
+JSON.stringify(out);
+"""
+
+
+class Reminders:
+    """Today's reminders from the Reminders app on the Mac (due today or overdue, like its Today list),
+    for the Bed page. Read every minute."""
+
+    def __init__(self):
+        self.data = {"items": None, "error": None}
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _read(self):
+        try:
+            p = subprocess.run(["osascript", "-l", "JavaScript", "-e", _REMINDERS_JXA],
+                               capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return {"items": self.data["items"],
+                    "error": "Reminders didn't answer. If the Mac is asking, allow DeskDeck to use Reminders."}
+        if p.returncode != 0:
+            err = p.stderr.strip()
+            if "-1743" in err or "Not authorized" in err:
+                return {"items": None, "error": "Allow DeskDeck to use Reminders: System Settings → Privacy & "
+                                                "Security → Automation → Python → Reminders"}
+            return {"items": self.data["items"], "error": "couldn't read Reminders (" + (err[-120:] or "?") + ")"}
+        today = datetime.now().date()
+        items = [r for r in json.loads(p.stdout or "[]") if r["due"]
+                 and datetime.fromisoformat(r["due"].replace("Z", "+00:00")).astimezone().date() <= today]
+        items.sort(key=lambda r: (r["due"], not r["flagged"], r["title"].lower()))   # overdue first
+        return {"items": items, "count": len(items), "error": None}
+
+    def _loop(self):
+        while True:
+            try:
+                self.data = self._read()
+            except Exception as e:
+                print("reminders error:", e, flush=True)
+                self.data = {"items": self.data.get("items"), "error": f"couldn't read Reminders ({e})"}
+            time.sleep(60)
 
 
 # --------------------------------------------------------------- Claude Code
@@ -1009,6 +1063,7 @@ class Claude:
 STATS = Stats()
 CLAUDE = Claude()
 WEATHER = Weather()
+REMINDERS = Reminders()
 _np_cache = {"t": 0, "v": None, "vol": None}
 
 
@@ -1039,6 +1094,7 @@ def state():
         "bed": {
             "buttons": [button_view(b) for b in bed_buttons(sc)],
             "weather": WEATHER.data,
+            "reminders": REMINDERS.data,
         },
     }
 

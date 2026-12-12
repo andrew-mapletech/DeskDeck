@@ -108,7 +108,7 @@
   /* page 3: bed — clock, weather and calendar on top, four buttons below */
   #p3 { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   #p3 .bedLeft { grid-column: 1; grid-row: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gap); min-height: 0; }
-  #p3 .bedPair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); min-height: 0; }
+  #p3 .bedPair { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); min-height: 0; }
   #p3 .bedDeckCard { grid-column: 1 / -1; grid-row: 2; padding: 10px; }
 
   .card { border-radius: var(--r); padding: 18px 20px; position: relative;
@@ -240,6 +240,21 @@
   .wHours div { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; color: var(--dim); }
   .wHours .e { font-size: 20px; line-height: 1.2; }
   .wHours b { font-size: 15px; font-weight: 600; color: var(--text); }
+  .wMore { margin-top: 14px; display: flex; flex-direction: column; gap: 9px; font-size: 15px; color: var(--dim); min-width: 0; }
+  .wMore div { display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wMore .e { font-size: 20px; width: 26px; text-align: center; flex: none; }
+  .wMore b { color: var(--text); font-weight: 600; }
+  .remCard h2 small { margin-left: auto; }
+  .rem { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; }
+  .rem .r { display: flex; gap: 10px; align-items: flex-start; padding: 7px 6px; border-bottom: 1px solid var(--hair); }
+  .rem .r:last-child { border-bottom: 0; }
+  .rem .r i { flex: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; border: 1.5px solid var(--faint); }
+  .rem .r.flag i { border-color: var(--accent); }
+  .rem .r div { min-width: 0; }
+  .rem .r .t { font-size: 16px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rem .r .m { font-size: 13px; color: var(--faint); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rem .r .m.late { color: #ff8a80; }
+  .rem .more { font-size: 14px; color: var(--faint); padding: 8px 6px 0 32px; }
   .cal { flex: 1; min-height: 0; display: grid; text-align: center; font-size: 15px;
     grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(var(--rows, 6), minmax(0, 1fr)); }
   .cal b { font-size: 12px; font-weight: 600; color: var(--faint); padding-bottom: 4px; }
@@ -270,6 +285,7 @@
     #p3 { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: max-content; }
     #p3 .bedLeft, #p3 .bedDeckCard { grid-column: 1; grid-row: auto; }
     #p3 .bedLeft { grid-template-rows: max-content max-content; }
+    #p3 .bedPair { grid-template-columns: 1fr 1fr; } #p3 .remCard { grid-column: 1 / -1; }
     #p3 .bedPair .card { min-height: 300px; }
     header h1 { font-size: 20px; } .tabs button { padding: 8px 16px; font-size: 15px; }
     #clock { font-size: 18px; padding: 6px 14px; }
@@ -367,9 +383,11 @@
           <div class="wNow"><span class="e" id="wIc"></span>
             <div style="min-width:0"><div class="big num" id="wTemp">–</div><div class="sub" id="wDesc">Loading…</div></div></div>
           <div class="sub num wHiLo" id="wHiLo"></div>
+          <div class="wMore num" id="wMore"></div>
           <div class="wHours num" id="wHours"></div>
         </div>
         <div class="card calCard"><h2 id="calTitle">Calendar</h2><div class="cal num" id="cal"></div></div>
+        <div class="card remCard"><h2>Today <small id="remCount"></small></h2><div class="rem" id="rem"></div></div>
       </div>
     </div>
     <div class="card bedDeckCard"><div class="deck" id="bedDeck" style="--cols:4"></div></div>
@@ -493,9 +511,11 @@ function renderButtons(el, list, where) {
     if (s.type === 'ipad') {   // runs on the iPad: opens the link here (e.g. an Apple Shortcuts shortcut)
       b.onclick = () => {
         if (!s.url) return toast(`${s.label}: add a "url" in shortcuts.json`);
-        // run an iPad shortcut, then have Shortcuts come straight back to this page
+        // run an iPad shortcut, then have Shortcuts come straight back to this page. Only in Safari: the
+        // home-screen app can't be reopened by a link (it would open Safari), so there use the ◀ DeskDeck link
         const m = s.url.match(/^shortcuts:\/\/run-shortcut\?(.*)$/);
-        location.href = m ? `shortcuts://x-callback-url/run-shortcut?${m[1]}&x-success=${encodeURIComponent(location.href)}` : s.url;
+        const back = m && !document.documentElement.classList.contains('standalone');
+        location.href = back ? `shortcuts://x-callback-url/run-shortcut?${m[1]}&x-success=${encodeURIComponent(location.href)}` : s.url;
       };
       el.appendChild(b); return;
     }
@@ -550,7 +570,7 @@ const WMO = {0:['☀️','🌙','Clear'], 1:['🌤️','🌙','Mostly clear'], 2
 const wx = (code, day) => { const w = WMO[code] || ['🌡️','🌡️','']; return {e: day ? w[0] : w[1], t: w[2]}; };
 function renderWeather(w) {
   if (w.temp == null) {
-    $('wIc').textContent = ''; $('wTemp').textContent = '–'; $('wHiLo').textContent = ''; $('wHours').innerHTML = '';
+    $('wIc').textContent = ''; $('wTemp').textContent = '–'; $('wHiLo').textContent = ''; $('wHours').innerHTML = ''; $('wMore').innerHTML = '';
     $('wCity').textContent = ''; $('wDesc').textContent = w.error || 'Loading…'; return;
   }
   const now = wx(w.code, w.is_day);
@@ -558,15 +578,58 @@ function renderWeather(w) {
   $('wTemp').innerHTML = `${w.temp}<small>${esc(w.unit)}</small>`;
   $('wDesc').textContent = `${now.t} · feels ${w.feels}°`;
   $('wHiLo').textContent = `H ${w.hi}° · L ${w.lo}°`;
+  // rain today, the next sunrise or sunset, and tomorrow
+  const hm = t => new Date(t).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  const rows = [];
+  if (w.rain != null) rows.push(['☔', `<b>${w.rain}%</b> chance of rain today`]);
+  if (w.sunrise && w.sunset) {
+    const [rise, set] = [w.sunrise, w.sunset], now = w.now;
+    rows.push(now < rise[0] ? ['🌅', `Sunrise <b>${hm(rise[0])}</b> · sunset ${hm(set[0])}`]
+            : now < set[0]  ? ['🌇', `Sunset <b>${hm(set[0])}</b> · sunrise ${hm(rise[1])}`]
+            :                 ['🌅', `Sunrise <b>${hm(rise[1])}</b> tomorrow`]);
+  }
+  if (w.tomorrow) { const t = w.tomorrow;
+    rows.push([wx(t.code, true).e, `Tomorrow <b>${t.hi}°</b> / ${t.lo}°${t.rain != null ? ` · ${t.rain}% rain` : ''}`]); }
+  $('wMore').innerHTML = rows.map(([e, h]) => `<div><span class="e">${e}</span><span>${h}</span></div>`).join('');
   $('wCity').textContent = w.city || '';
   $('wHours').innerHTML = (w.next_hours || []).map(x =>
     `<div><span>${esc(new Date(2000, 0, 1, +x.t.slice(0, 2)).toLocaleTimeString([], {hour:'numeric'}))}</span>` +
     `<span class="e">${wx(x.code, x.is_day).e}</span><b>${x.temp}°</b></div>`).join('');
 }
 
+function remWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const days = Math.round((day(d) - day(now)) / 864e5);
+  const time = d.getHours() || d.getMinutes() ? ' ' + d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
+  const name = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days === -1 ? 'Yesterday'
+    : d.toLocaleDateString([], {weekday: Math.abs(days) < 7 ? 'long' : undefined, month: Math.abs(days) < 7 ? undefined : 'short', day: Math.abs(days) < 7 ? undefined : 'numeric'});
+  return name + time;
+}
+let remSig = '', remLast = {};
+function renderReminders(r, force) {
+  const sig = JSON.stringify(r); if (sig === remSig && !force) return; remSig = sig; remLast = r;
+  const items = r.items, el = $('rem');
+  $('remCount').textContent = items && items.length ? items.length : '';
+  if (!items) { el.innerHTML = `<div class="empty">${esc(r.error || 'Loading…')}</div>`; return; }
+  if (!items.length) { el.innerHTML = '<div class="empty">Nothing due today. 🎉</div>'; return; }
+  const row = x => {
+    const when = remWhen(x.due), late = when !== 'Today' && !when.startsWith('Today ');
+    const meta = [late ? when : when.replace(/^Today ?/, ''), x.list].filter(Boolean).join(' · ');
+    return `<div class="r${x.flagged ? ' flag' : ''}"><i></i><div><div class="t">${esc(x.title)}</div>` +
+           `<div class="m${late ? ' late' : ''}">${esc(meta)}</div></div></div>`;
+  };
+  // no scrolling: show as many as fit, then "+N more"
+  for (let n = items.length; n >= 0; n--) {
+    el.innerHTML = items.slice(0, n).map(row).join('') + (n < items.length ? `<div class="more">+${items.length - n} more</div>` : '');
+    if (el.scrollHeight <= el.clientHeight + 1) break;
+  }
+}
+window.addEventListener('resize', () => renderReminders(remLast, true));
 function renderBed(b) {
   renderButtons($('bedDeck'), b.buttons || [], '"bed" → "buttons" in shortcuts.json');
   renderWeather(b.weather || {});
+  renderReminders(b.reminders || {});
 }
 
 // ---- render
