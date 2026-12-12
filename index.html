@@ -105,11 +105,10 @@
   #p1 .feedCard { grid-column: 2; grid-row: 2 / span 2; }
   /* page 2: shortcuts + media */
   #p2 { grid-template-columns: 3fr 1fr; grid-template-rows: minmax(0, 1fr); }
-  /* page 3: bed — clock, weather and calendar on the left, the photo album on the right, four buttons below */
-  #p3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-template-rows: minmax(0, 1fr) auto; }
+  /* page 3: bed — clock, weather and calendar on top, four buttons below */
+  #p3 { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   #p3 .bedLeft { grid-column: 1; grid-row: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gap); min-height: 0; }
   #p3 .bedPair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); min-height: 0; }
-  #p3 .photoCard { grid-column: 2; grid-row: 1; }
   #p3 .bedDeckCard { grid-column: 1 / -1; grid-row: 2; padding: 10px; }
 
   .card { border-radius: var(--r); padding: 18px 20px; position: relative;
@@ -248,20 +247,6 @@
   .cal i.o { color: var(--faint); opacity: .55; }
   .cal i.t span { background: var(--accent); color: #1b1206; font-weight: 700; border-radius: 999px;
     min-width: 1.9em; height: 1.9em; display: inline-flex; align-items: center; justify-content: center; }
-  .photoCard { padding: 0; background: rgba(8,8,12,.5); }
-  .photoCard .layer { position: absolute; inset: 0; opacity: 0; transition: opacity 1.5s ease; border-radius: inherit; overflow: hidden; }
-  .photoCard .layer.on { opacity: 1; }
-  .photoCard .layer .blur { position: absolute; inset: -40px; background: center / cover no-repeat;
-    filter: blur(28px) brightness(.55) saturate(120%); }
-  .photoCard .layer img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .photoMsg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-    text-align: center; padding: 32px; color: var(--dim); font-size: 17px; }
-  .photoMsg.on { display: flex; }
-  .photoErr { position: absolute; left: 14px; bottom: 14px; max-width: calc(100% - 28px); display: none;
-    font-size: 13px; color: #fff; background: rgba(90,30,32,.7); border: 1px solid rgba(255,120,120,.45);
-    padding: 4px 11px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .photoErr.on { display: block; }
-  .photoErr.info { background: rgba(18,18,24,.7); border-color: var(--line); }
   #bedDeck { flex: none; height: clamp(76px, 11vh, 104px); }
   #bedDeck .btn { flex-direction: row; gap: 14px; border-radius: 20px; }
   #bedDeck .btn .ic { font-size: 34px; }
@@ -283,9 +268,8 @@
     #p2 { grid-template-columns: 1fr; grid-template-rows: none; }
     #p2 .deckCard { height: 52vh; }
     #p3 { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: max-content; }
-    #p3 .bedLeft, #p3 .photoCard, #p3 .bedDeckCard { grid-column: 1; grid-row: auto; }
+    #p3 .bedLeft, #p3 .bedDeckCard { grid-column: 1; grid-row: auto; }
     #p3 .bedLeft { grid-template-rows: max-content max-content; }
-    #p3 .photoCard { order: -1; height: 44vh; flex: none; }
     #p3 .bedPair .card { min-height: 300px; }
     header h1 { font-size: 20px; } .tabs button { padding: 8px 16px; font-size: 15px; }
     #clock { font-size: 18px; padding: 6px 14px; }
@@ -371,7 +355,7 @@
     </div>
   </section>
 
-  <!-- ============ Page 3: bed (clock, weather, calendar, photos) ============ -->
+  <!-- ============ Page 3: bed (clock, weather, calendar) ============ -->
   <section class="page" id="p3">
     <div class="bedLeft">
       <div class="card clockCard">
@@ -387,12 +371,6 @@
         </div>
         <div class="card calCard"><h2 id="calTitle">Calendar</h2><div class="cal num" id="cal"></div></div>
       </div>
-    </div>
-    <div class="card photoCard">
-      <div class="layer"><div class="blur"></div></div>
-      <div class="layer"><div class="blur"></div></div>
-      <div class="photoMsg on" id="photoMsg">Loading photos…</div>
-      <div class="photoErr" id="photoErr"></div>
     </div>
     <div class="card bedDeckCard"><div class="deck" id="bedDeck" style="--cols:4"></div></div>
   </section>
@@ -421,7 +399,6 @@ function markPage() {
   current = i;
   tabs.forEach((t, k) => t.classList.toggle('on', k === i));
   dots.forEach((d, k) => d.classList.toggle('on', k === i));
-  setSlideshow(i === 2);   // photos only change while the Bed page is showing
   try { localStorage.setItem('dd-page', i); } catch {}
 }
 pages.addEventListener('scroll', () => requestAnimationFrame(markPage), {passive: true});
@@ -526,7 +503,7 @@ function renderButtons(el, list, where) {
   });
 }
 
-// ---- bed page: clock, calendar, weather, photo slideshow
+// ---- bed page: clock, calendar, weather
 const weekStart = (() => {   // 0 = Sunday … 6 = Saturday, from the iPad's region
   try { const l = new Intl.Locale(navigator.language); return ((l.getWeekInfo?.() || l.weekInfo)?.firstDay ?? 1) % 7; }
   catch { return 1; }
@@ -582,63 +559,9 @@ function renderWeather(w) {
     `<span class="e">${wx(x.code, x.is_day).e}</span><b>${x.temp}°</b></div>`).join('');
 }
 
-const layers = [...document.querySelectorAll('.photoCard .layer')];
-layers.forEach(l => { const im = new Image(); im.alt = ''; l.appendChild(im); });
-let photoKeys = [], photoOrder = [], photoIdx = 0, photoVer = null, photoStatus = {}, photoLoading = false;
-let slideShown = false, slideFront = 0, slideTimer = null;
-const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-function nextSlide() {
-  if (!photoKeys.length) return;
-  if (photoIdx >= photoOrder.length) { photoOrder = shuffle(photoKeys.slice()); photoIdx = 0; }
-  const src = '/api/photo?n=' + photoOrder[photoIdx++], pre = new Image();
-  pre.onload = () => {   // swap only once the next photo is downloaded and decoded
-    const back = layers[1 - slideFront];
-    back.querySelector('img').src = src;
-    back.querySelector('.blur').style.backgroundImage = `url("${src}")`;
-    back.classList.add('on'); layers[slideFront].classList.remove('on');
-    slideFront = 1 - slideFront; slideShown = true; updatePhotoMsg();
-  };
-  pre.src = src;
-}
-function setSlideshow(on) {
-  clearInterval(slideTimer); slideTimer = null;
-  if (!on) return;
-  if (!slideShown) nextSlide();
-  slideTimer = setInterval(nextSlide, 20000);
-}
-async function loadPhotos() {
-  if (photoLoading) return; photoLoading = true;
-  try {
-    const r = await fetch('/api/photos', {credentials:'same-origin', cache:'no-store'});
-    if (!r.ok) throw new Error(r.status);
-    const j = await r.json();
-    photoVer = j.ver; photoKeys = j.keys || [];
-    // keep this round's order: drop photos that are gone, add new (or edited) ones, don't repeat ones shown
-    const now = new Set(photoKeys), rest = photoOrder.slice(photoIdx).filter(k => now.has(k));
-    const known = new Set([...rest, ...photoOrder.slice(0, photoIdx)]);
-    photoOrder = shuffle(rest.concat(photoKeys.filter(k => !known.has(k)))); photoIdx = 0;
-    if (!photoKeys.length) { slideShown = false; layers.forEach(l => l.classList.remove('on')); }
-    else if (current === 2 && !slideShown) nextSlide();
-  } catch {} finally { photoLoading = false; updatePhotoMsg(); }
-}
-function updatePhotoMsg() {
-  const p = photoStatus, album = p.album ? `“${p.album}”` : '';
-  $('photoMsg').textContent = !p.album ? 'Set "album" under "bed" in shortcuts.json on the Mac.'
-    : p.error ? p.error
-    : p.syncing || photoVer === null ? `Bringing in photos from the album ${album}…`
-    : `No photos in the album ${album} yet. Add some in Photos on the Mac.`;
-  $('photoMsg').classList.toggle('on', !slideShown);
-  const prog = p.progress && !p.error ? `Refreshing photos · ${p.progress[0]} of ${p.progress[1]}` : '';
-  $('photoErr').textContent = p.error || prog;
-  $('photoErr').classList.toggle('on', slideShown && !!(p.error || prog));
-  $('photoErr').classList.toggle('info', !p.error);
-}
 function renderBed(b) {
   renderButtons($('bedDeck'), b.buttons || [], '"bed" → "buttons" in shortcuts.json');
   renderWeather(b.weather || {});
-  photoStatus = b.photos || {};
-  if (photoStatus.ver !== photoVer) loadPhotos();
-  updatePhotoMsg();
 }
 
 // ---- render
