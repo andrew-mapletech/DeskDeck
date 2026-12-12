@@ -146,13 +146,21 @@
         "color": "#e5484d"
       },
       {
-        "id": "bed-2",
-        "type": "empty"
+        "id": "alarm-8am",
+        "label": "Alarm 8 AM",
+        "icon": "⏰",
+        "type": "ipad",
+        "url": "shortcuts://run-shortcut?name=Alarm%208%20AM",
+        "color": "#f5a524"
       },
       "sleep",
       {
-        "id": "bed-4",
-        "type": "empty"
+        "id": "roku-off",
+        "label": "Roku off",
+        "icon": "📺",
+        "type": "shell",
+        "command": "ROKU=192.168.2.103; curl -s -m 3 -d '' http://$ROKU:8060/keypress/Home; sleep 1; curl -s -m 3 -d '' http://$ROKU:8060/keypress/PowerOff",
+        "color": "#6f3cc3"
       }
     ]
   },
