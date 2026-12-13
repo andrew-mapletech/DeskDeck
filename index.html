@@ -453,15 +453,22 @@ let audio, lastWaiting = 0;
 document.addEventListener('touchend', unlock, {once:true});
 document.addEventListener('click', unlock, {once:true});
 function unlock() {
+  if (audio) return;
   try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch {}
-  keepAwake();
 }
-// every tap re-asserts it too, in case iOS dropped the lock without telling us
-document.addEventListener('touchend', () => keepAwake(), {passive:true});
+// Every tap re-asserts the screen lock too, in case iOS dropped it without telling us. Safari grants the lock
+// only during a tap, so a tap is told apart from a swipe between pages: only a failed tap is worth a message.
+let touchFrom = null;
+document.addEventListener('touchstart', e => { const t = e.touches[0]; touchFrom = t ? [t.clientX, t.clientY] : null; }, {passive:true});
+document.addEventListener('touchend', e => {
+  const t = e.changedTouches[0];
+  keepAwake(!!(touchFrom && t && Math.hypot(t.clientX - touchFrom[0], t.clientY - touchFrom[1]) < 12));
+}, {passive:true});
+document.addEventListener('click', () => keepAwake(true));   // a mouse or keyboard
 // Keep the screen on while DeskDeck is open (so Auto-Lock can stay short, and a locked iPad's screen turns off).
 // Safari only offers Wake Lock on https pages: on the old http link, point to /setup instead.
-let wakeLock = null, awakeHinted = false;
-async function keepAwake() {
+let wakeLock = null, awakeHinted = false, awakeAsking = false;
+async function keepAwake(byTap) {
   if (!navigator.wakeLock) {
     if (!awakeHinted && !['localhost', '127.0.0.1'].includes(location.hostname)) {
       awakeHinted = true;
@@ -470,13 +477,16 @@ async function keepAwake() {
     return;
   }
   awakeVideo();
-  if (document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
+  if (awakeAsking || document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
+  awakeAsking = true;
   try {
     wakeLock = await navigator.wakeLock.request('screen');
     wakeLock.addEventListener('release', () => { if (document.visibilityState === 'visible') setTimeout(keepAwake, 1000); });
   } catch (e) {
-    if (!awakeHinted) { awakeHinted = true; toast(`Couldn't keep the screen on (${e.message || e.name}). Tap the screen once.`, true); }
-  }
+    // Tries without a tap (page load, focus, the 15-second check) always get "Permission was denied" from Safari:
+    // stay quiet, the video below covers until the next tap takes the lock.
+    if (byTap && !awakeHinted) { awakeHinted = true; toast(`The iPad wouldn't keep the screen on (${e.message || e.name}). DeskDeck tries again on your next tap.`, true); }
+  } finally { awakeAsking = false; }
 }
 // Backup for when iOS drops the Wake Lock: WebKit also keeps the display on while a visible <video> plays a
 // live stream with a video track. A 2×2 canvas, redrawn now and then, is the stream.
