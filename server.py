@@ -742,28 +742,36 @@ class Weather:
         d = _https_json("https://api.open-meteo.com/v1/forecast?" + urlencode({
             "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
             "temperature_unit": units,
-            "current": "temperature_2m,apparent_temperature,weather_code,is_day",
-            "daily": "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset",
-            "hourly": "temperature_2m,weather_code,is_day"}))
+            "wind_speed_unit": "mph" if units == "fahrenheit" else "kmh",
+            "current": "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m",
+            "daily": "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset,"
+                     "uv_index_max",
+            "hourly": "temperature_2m,weather_code,is_day,precipitation_probability"}))
         cur, day, hr = d["current"], d["daily"], d["hourly"]
         hour_now = cur["time"][:13]   # local time, e.g. "2026-12-06T21"
-        nxt = [i for i, t in enumerate(hr["time"]) if t[:13] > hour_now][:6]
+        nxt = [i for i, t in enumerate(hr["time"]) if t[:13] > hour_now][:12]
         return {
             "city": city, "unit": "°F" if units == "fahrenheit" else "°C",
             "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
             "code": cur["weather_code"], "is_day": bool(cur["is_day"]),
             "hi": round(day["temperature_2m_max"][0]), "lo": round(day["temperature_2m_min"][0]),
             "rain": day["precipitation_probability_max"][0],
+            "humidity": cur.get("relative_humidity_2m"), "wind": round(cur.get("wind_speed_10m") or 0),
+            "wind_unit": "mph" if units == "fahrenheit" else "km/h", "uv": day.get("uv_index_max", [None])[0],
             "now": cur["time"], "sunrise": day["sunrise"][:2], "sunset": day["sunset"][:2],
             "tomorrow": {"hi": round(day["temperature_2m_max"][1]), "lo": round(day["temperature_2m_min"][1]),
                          "code": day["weather_code"][1], "rain": day["precipitation_probability_max"][1]},
             "next_hours": [{"t": hr["time"][i][11:16], "temp": round(hr["temperature_2m"][i]),
-                            "code": hr["weather_code"][i], "is_day": bool(hr["is_day"][i])} for i in nxt],
+                            "code": hr["weather_code"][i], "is_day": bool(hr["is_day"][i]),
+                            "rain": hr["precipitation_probability"][i]} for i in nxt],
             "updated": time.time(), "error": None,
         }
 
     def _loop(self):
+        last = time.time()
         while True:
+            if time.time() - last > 60:   # the Mac just woke from sleep: fetch now, not on the old schedule
+                self._next = 0
             cfg = bed_config()
             key = json.dumps({k: cfg.get(k) for k in ("city", "lat", "lon", "units")}, sort_keys=True)
             if key != self._key:
@@ -771,12 +779,13 @@ class Weather:
             if time.time() >= self._next:
                 try:
                     self.data = self._fetch(cfg)
-                    self._next = time.time() + 900
+                    self._next = time.time() + 300   # Open-Meteo's current conditions change every 15 min
                 except Exception as e:
                     print("weather error:", e, flush=True)
                     if self.data.get("temp") is None or time.time() - self.data.get("updated", 0) > 3 * 3600:
                         self.data = {"error": f"weather unavailable ({e})"}
                     self._next = time.time() + 120
+            last = time.time()
             time.sleep(10)
 
 
