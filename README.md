@@ -95,6 +95,8 @@ Edit [`shortcuts.json`](shortcuts.json). The iPad picks up changes within 2 seco
 | `lock` | | Locks the Mac like <kbd>⌃</kbd><kbd>⌘</kbd><kbd>Q</kbd>. The display stays on. |
 | `empty` | | A placeholder slot. |
 
+DeskDeck never wakes a sleeping Mac. While the Mac's displays are asleep, the iPad shows **Mac asleep**, dims the Mac's buttons and the media controls, refuses them, and checks in only every 15 seconds. Add `"while_asleep": true` to a button that is safe to run anyway, such as **Sleep Mac** or a command that only talks to another device.
+
 ```json
 { "id": "vscode", "label": "VS Code", "icon": "🧩", "type": "app", "app": "Visual Studio Code", "color": "#007acc" }
 ```

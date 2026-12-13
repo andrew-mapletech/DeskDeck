@@ -506,6 +506,32 @@ def app_is_front(name, hide=False):
     return out.strip() == "front"
 
 
+# --------------------------------------------------------------- Mac asleep
+# Once the Mac's displays are asleep (idle display sleep, Sleep Mac, or a background "dark wake" during
+# system sleep), DeskDeck must not wake it: buttons and media controls that touch the Mac are refused and
+# the apps aren't queried. A button with "while_asleep": true (e.g. Sleep Mac, a Roku remote) still runs.
+_cg = None
+
+
+def mac_asleep():
+    """True when every display is asleep. Asks CoreGraphics directly: no subprocess, nothing woken."""
+    global _cg
+    try:
+        import ctypes
+        if _cg is None:
+            _cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        ids, n = (ctypes.c_uint32 * 16)(), ctypes.c_uint32()
+        if _cg.CGGetOnlineDisplayList(16, ids, ctypes.byref(n)) != 0:
+            return False
+        return n.value > 0 and all(_cg.CGDisplayIsAsleep(ids[i]) for i in range(n.value))
+    except Exception:
+        return False
+
+
+class MacAsleep(Exception):
+    pass
+
+
 def lock_screen():
     """Lock like Ctrl+Cmd+Q: login screen, display stays on, nothing sleeps or quits."""
     try:
@@ -836,13 +862,45 @@ function run(argv) {
 """
 
 
+# Stays running and prints a line each time the calendar database changes (an event added, moved or
+# deleted on this Mac, or synced in from iCloud/Google/Exchange), so the Bed page updates within seconds.
+_CALENDAR_WATCH_JXA = r"""
+function run() {
+  ObjC.import('EventKit'); ObjC.import('Foundation');
+  const store = $.EKEventStore.alloc.init;
+  const out = $.NSFileHandle.fileHandleWithStandardOutput;
+  const say = s => out.writeData($(s + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+  $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+    'EKEventStoreChangedNotification', store, $.NSOperationQueue.mainQueue, () => say('changed'));
+  say('ready');
+  while (true) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(3600));
+}
+"""
+
+
 class Calendar:
     """Events from the Mac's calendars (everything Calendar.app shows) for the Bed page's month,
-    plus the next week. Read every two minutes."""
+    plus the next week. Read again as soon as the calendars change, and at least once a minute."""
 
     def __init__(self):
         self.data = {"events": None, "error": None}
+        self._changed = threading.Event()
         threading.Thread(target=self._loop, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _watch(self):
+        """Run the change watcher; restart it if it ever exits."""
+        while True:
+            try:
+                p = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", _CALENDAR_WATCH_JXA],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                for line in p.stdout:
+                    if line.strip() == "changed":
+                        self._changed.set()
+                p.wait()
+            except Exception as e:
+                print("calendar watch error:", e, flush=True)
+            time.sleep(30)
 
     def _read(self):
         now = datetime.now()
@@ -873,7 +931,10 @@ class Calendar:
             except Exception as e:
                 print("calendar error:", e, flush=True)
                 self.data = {"events": self.data.get("events"), "error": f"couldn't read calendars ({e})"}
-            time.sleep(120)
+            self._changed.wait(60)
+            if self._changed.is_set():   # changes come in bursts (a sync touches many events): settle first
+                time.sleep(1.5)
+                self._changed.clear()
 
 
 # --------------------------------------------------------------- Claude Code
@@ -1143,7 +1204,7 @@ _np_cache = {"t": 0, "v": None, "vol": None}
 def button_view(b):
     """What the iPad needs to draw a button."""
     src = icon_source(b)
-    v = {**{k: b.get(k) for k in ("id", "label", "icon", "color", "type")},
+    v = {**{k: b.get(k) for k in ("id", "label", "icon", "color", "type", "while_asleep")},
          "logo": icon_key(src) if src else None,
          "logoWeb": bool(src) and src[0] == "web"}
     if b.get("type") == "ipad":   # opened by the iPad itself, e.g. shortcuts://run-shortcut?name=Lock%20iPad
@@ -1152,12 +1213,14 @@ def button_view(b):
 
 
 def state():
-    if time.time() - _np_cache["t"] > 3:
+    asleep = mac_asleep()
+    if not asleep and time.time() - _np_cache["t"] > 3:   # asleep: don't poke Spotify, browsers etc.
         _np_cache.update(t=time.time(), v=now_playing(), vol=volume())
     sc = load_shortcuts()
     return {
         "time": time.time(),
         "host": socket.gethostname().replace(".local", ""),
+        "mac_asleep": asleep,
         "stats": STATS.data,
         "media": _np_cache["v"],
         "volume": _np_cache["vol"],
@@ -1277,12 +1340,18 @@ class Handler(BaseHTTPRequestHandler):
                 btn = find_button(load_shortcuts(), body.get("id"))
                 if not btn or btn.get("type") == "empty":
                     return self._send(404, '{"error":"no such shortcut"}')
+                if mac_asleep() and not btn.get("while_asleep"):
+                    raise MacAsleep()
                 run_shortcut(btn)
             elif u.path == "/api/media":
+                if mac_asleep():
+                    raise MacAsleep()
                 media(body.get("action", ""))
                 _np_cache["t"] = 0
             else:
                 return self._send(404, '{"error":"not found"}')
+        except MacAsleep:
+            return self._send(409, '{"error":"the Mac is asleep. Wake it at the Mac first","asleep":true}')
         except Exception as e:
             return self._send(500, json.dumps({"error": str(e)}))
         self._send(200, '{"ok":true}')

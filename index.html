@@ -66,6 +66,8 @@
   header h1 b { color: var(--text); }
   header h1 .sep { color: var(--dim); font-weight: 500; }
   #conn { font-size: 14px; font-weight: 500; color: var(--dim); margin-left: 10px; }
+  #conn.sleep { color: #c9c2ff; }
+  body.asleep .btn[data-mac], body.asleep [data-m] { opacity: .35; }
   #conn.bad { color: #fff; background: rgba(255,90,90,.35); border: 1px solid rgba(255,120,120,.5);
     padding: 3px 10px; border-radius: 999px; }
   .tabs { display: flex; gap: 8px; }
@@ -450,6 +452,8 @@ function unlock() {
   try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch {}
   keepAwake();
 }
+// every tap re-asserts it too, in case iOS dropped the lock without telling us
+document.addEventListener('touchend', () => keepAwake(), {passive:true});
 // Keep the screen on while DeskDeck is open (so Auto-Lock can stay short, and a locked iPad's screen turns off).
 // Safari only offers Wake Lock on https pages: on the old http link, point to /setup instead.
 let wakeLock = null, awakeHinted = false;
@@ -461,13 +465,40 @@ async function keepAwake() {
     }
     return;
   }
-  if (wakeLock && !wakeLock.released) return;
+  awakeVideo();
+  if (document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
   try {
     wakeLock = await navigator.wakeLock.request('screen');
     wakeLock.addEventListener('release', () => { if (document.visibilityState === 'visible') setTimeout(keepAwake, 1000); });
+  } catch (e) {
+    if (!awakeHinted) { awakeHinted = true; toast(`Couldn't keep the screen on (${e.message || e.name}). Tap the screen once.`, true); }
+  }
+}
+// Backup for when iOS drops the Wake Lock: WebKit also keeps the display on while a visible <video> plays a
+// live stream with a video track. A 2×2 canvas, redrawn now and then, is the stream.
+let awakeVid = null;
+function awakeVideo() {
+  try {
+    if (!awakeVid) {
+      const c = document.createElement('canvas'); c.width = c.height = 2;
+      const g = c.getContext('2d'); let f = 0;
+      const draw = () => { g.fillStyle = f++ % 2 ? '#000' : '#010101'; g.fillRect(0, 0, 2, 2); };
+      draw(); setInterval(draw, 5000);
+      if (!c.captureStream) return;
+      awakeVid = document.createElement('video');
+      awakeVid.muted = true; awakeVid.playsInline = true; awakeVid.autoplay = true;
+      awakeVid.setAttribute('muted', ''); awakeVid.setAttribute('playsinline', '');
+      awakeVid.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+      awakeVid.srcObject = c.captureStream(1);
+      document.body.appendChild(awakeVid);
+    }
+    if (awakeVid.paused) awakeVid.play().catch(() => {});
   } catch {}
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+window.addEventListener('pageshow', () => keepAwake());
+window.addEventListener('focus', () => keepAwake());
+setInterval(keepAwake, 15000);   // re-check: iOS sometimes releases the lock quietly
 setTimeout(keepAwake, 500);   // after the rest of the script has set up toast()
 function chime() {
   if (!audio) return;
@@ -481,9 +512,16 @@ function chime() {
 // ---- actions
 async function post(path, body) {
   const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body), credentials:'same-origin'});
-  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || r.status);
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    if (j.asleep) { macAsleep = true; document.body.classList.add('asleep'); }
+    throw new Error(j.error || r.status);
+  }
 }
-document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => post('/api/media', {action: b.dataset.m}).then(tick).catch(()=>{}));
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  if (macAsleep) return toast("The Mac is asleep. DeskDeck won't wake it.", true);
+  post('/api/media', {action: b.dataset.m}).then(tick).catch(()=>{});
+});
 
 let toastTimer;
 function toast(msg, info) {
@@ -528,7 +566,9 @@ function renderButtons(el, list, where) {
       };
       el.appendChild(b); return;
     }
+    if (!s.while_asleep) b.dataset.mac = '1';   // dimmed, and not sent, while the Mac is asleep
     b.onclick = async () => {
+      if (macAsleep && !s.while_asleep) return toast(`${s.label}: the Mac is asleep. DeskDeck won't wake it.`, true);
       try { await post('/api/run', {id: s.id}); b.classList.add('ok'); }
       catch (e) { b.classList.add('err'); toast(`${s.label}: ${e.message}`); }
       setTimeout(() => b.classList.remove('ok','err'), 500);
@@ -789,21 +829,35 @@ function render(d) {
   if (d.bed) renderBed(d.bed);
 }
 
+// Every 2 s normally. While the Mac is asleep, every 15 s; when it can't be reached (fully asleep), back off
+// to once a minute, so the iPad isn't knocking on a sleeping Mac. A tap on the iPad checks again straight away.
+let macAsleep = false, fails = 0, tickTimer;
 async function tick() {
+  clearTimeout(tickTimer);
   try {
     const r = await fetch('/api/state', {credentials:'same-origin', cache:'no-store'});
     if (!r.ok) throw new Error(r.status);
-    render(await r.json());
-    $('conn').textContent = ''; $('conn').className = '';
-  } catch (e) { $('conn').textContent = 'offline'; $('conn').className = 'bad'; }
+    const d = await r.json();
+    fails = 0;
+    macAsleep = !!d.mac_asleep;
+    document.body.classList.toggle('asleep', macAsleep);
+    render(d);
+    $('conn').textContent = macAsleep ? 'Mac asleep' : ''; $('conn').className = macAsleep ? 'sleep' : '';
+  } catch (e) {
+    fails++;
+    $('conn').textContent = fails > 2 ? 'Mac asleep or offline' : 'offline'; $('conn').className = 'bad';
+  }
+  tickTimer = setTimeout(tick, fails ? Math.min(60000, 2000 * 2 ** fails) : macAsleep ? 15000 : 2000);
 }
+document.addEventListener('touchend', () => { if (fails || macAsleep) tick(); }, {passive:true});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
 function clockTick() {
   const now = new Date();
   $('clock').textContent = now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
   renderBedClock(now);
 }
 clockTick(); setInterval(clockTick, 1000);
-tick(); setInterval(tick, 2000);
+tick();
 </script>
 </body>
 </html>
