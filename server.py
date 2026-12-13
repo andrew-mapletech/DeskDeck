@@ -780,6 +780,63 @@ class Weather:
             time.sleep(10)
 
 
+# --------------------------------------------------------------- Bed page: live updates
+# Stays running and prints a line each time the calendar/reminders database changes (an event or reminder
+# added, changed or deleted on this Mac, or synced in from iCloud/Google/Exchange), so the Bed page's
+# calendar and Today card update within seconds.
+_CALENDAR_WATCH_JXA = r"""
+function run() {
+  ObjC.import('EventKit'); ObjC.import('Foundation');
+  const store = $.EKEventStore.alloc.init;
+  const out = $.NSFileHandle.fileHandleWithStandardOutput;
+  const say = s => out.writeData($(s + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+  $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+    'EKEventStoreChangedNotification', store, $.NSOperationQueue.mainQueue, () => say('changed'));
+  say('ready');
+  while (true) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(3600));
+}
+"""
+
+
+class StoreWatch:
+    """Runs the change watcher (restarting it if it exits) and sets every listener's Event on a change."""
+
+    def __init__(self):
+        self.listeners = []
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def listen(self):
+        ev = threading.Event()
+        self.listeners.append(ev)
+        return ev
+
+    def _run(self):
+        while True:
+            try:
+                p = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", _CALENDAR_WATCH_JXA],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                for line in p.stdout:
+                    if line.strip() == "changed":
+                        for ev in self.listeners:
+                            ev.set()
+                p.wait()
+            except Exception as e:
+                print("calendar watch error:", e, flush=True)
+            time.sleep(30)
+
+
+def wait_for_change(ev, timeout):
+    """Sleep until the calendars/reminders change or timeout passes. Changes come in bursts (a sync touches
+    many items), so after one, settle briefly before reading."""
+    ev.wait(timeout)
+    if ev.is_set():
+        time.sleep(1.5)
+        ev.clear()
+
+
+STORE_WATCH = StoreWatch()
+
+
 # --------------------------------------------------------------- Bed page: reminders
 _REMINDERS_JXA = r"""
 const R = Application('Reminders'), out = [];
@@ -795,10 +852,11 @@ JSON.stringify(out);
 
 class Reminders:
     """Today's reminders from the Reminders app on the Mac (due today or overdue, like its Today list),
-    for the Bed page. Read every minute."""
+    for the Bed page. Read again as soon as a reminder changes, and at least once a minute."""
 
     def __init__(self):
         self.data = {"items": None, "error": None}
+        self._changed = STORE_WATCH.listen()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _read(self):
@@ -827,7 +885,7 @@ class Reminders:
             except Exception as e:
                 print("reminders error:", e, flush=True)
                 self.data = {"items": self.data.get("items"), "error": f"couldn't read Reminders ({e})"}
-            time.sleep(60)
+            wait_for_change(self._changed, 60)
 
 
 # --------------------------------------------------------------- Bed page: calendar events
@@ -862,45 +920,14 @@ function run(argv) {
 """
 
 
-# Stays running and prints a line each time the calendar database changes (an event added, moved or
-# deleted on this Mac, or synced in from iCloud/Google/Exchange), so the Bed page updates within seconds.
-_CALENDAR_WATCH_JXA = r"""
-function run() {
-  ObjC.import('EventKit'); ObjC.import('Foundation');
-  const store = $.EKEventStore.alloc.init;
-  const out = $.NSFileHandle.fileHandleWithStandardOutput;
-  const say = s => out.writeData($(s + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
-  $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
-    'EKEventStoreChangedNotification', store, $.NSOperationQueue.mainQueue, () => say('changed'));
-  say('ready');
-  while (true) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(3600));
-}
-"""
-
-
 class Calendar:
     """Events from the Mac's calendars (everything Calendar.app shows) for the Bed page's month,
     plus the next week. Read again as soon as the calendars change, and at least once a minute."""
 
     def __init__(self):
         self.data = {"events": None, "error": None}
-        self._changed = threading.Event()
+        self._changed = STORE_WATCH.listen()
         threading.Thread(target=self._loop, daemon=True).start()
-        threading.Thread(target=self._watch, daemon=True).start()
-
-    def _watch(self):
-        """Run the change watcher; restart it if it ever exits."""
-        while True:
-            try:
-                p = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", _CALENDAR_WATCH_JXA],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-                for line in p.stdout:
-                    if line.strip() == "changed":
-                        self._changed.set()
-                p.wait()
-            except Exception as e:
-                print("calendar watch error:", e, flush=True)
-            time.sleep(30)
 
     def _read(self):
         now = datetime.now()
@@ -931,10 +958,7 @@ class Calendar:
             except Exception as e:
                 print("calendar error:", e, flush=True)
                 self.data = {"events": self.data.get("events"), "error": f"couldn't read calendars ({e})"}
-            self._changed.wait(60)
-            if self._changed.is_set():   # changes come in bursts (a sync touches many events): settle first
-                time.sleep(1.5)
-                self._changed.clear()
+            wait_for_change(self._changed, 60)
 
 
 # --------------------------------------------------------------- Claude Code
