@@ -262,6 +262,15 @@
   .cal i.o { color: var(--faint); opacity: .55; }
   .cal i.t span { background: var(--accent); color: #1b1206; font-weight: 700; border-radius: 999px;
     min-width: 1.9em; height: 1.9em; display: inline-flex; align-items: center; justify-content: center; }
+  /* days with events: up to three dots in their calendars' colors; tap a day to list it in the Today card */
+  .cal i { flex-direction: column; gap: 2px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .cal i span { min-width: 1.9em; height: 1.9em; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; }
+  .cal i.sel span { box-shadow: inset 0 0 0 1.5px var(--text); }
+  .cal i em { display: flex; gap: 3px; height: 5px; }
+  .cal i em u { width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
+  .rem .r.ev i { width: 4px; height: auto; align-self: stretch; margin: 2px 6px 2px 6px; border: 0; border-radius: 2px; background: var(--c); }
+  .rem .r.ev.now .m { color: var(--accent); }
+  .rem .sep { font-size: 12px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; padding: 8px 6px 2px; }
   #bedDeck { flex: none; height: clamp(76px, 11vh, 104px); }
   #bedDeck .btn { flex-direction: row; gap: 14px; border-radius: 20px; }
   #bedDeck .btn .ic { font-size: 34px; }
@@ -387,7 +396,7 @@
           <div class="wHours num" id="wHours"></div>
         </div>
         <div class="card calCard"><h2 id="calTitle">Calendar</h2><div class="cal num" id="cal"></div></div>
-        <div class="card remCard"><h2>Today <small id="remCount"></small></h2><div class="rem" id="rem"></div></div>
+        <div class="card remCard"><h2 id="remTitle">Today <small id="remCount"></small></h2><div class="rem" id="rem"></div></div>
       </div>
     </div>
     <div class="card bedDeckCard"><div class="deck" id="bedDeck" style="--cols:4"></div></div>
@@ -541,9 +550,16 @@ function renderBedClock(now) {
   $('bigDate').textContent = now.toLocaleDateString([], {weekday:'long', month:'long', day:'numeric'});
   renderCal(now);
 }
-let calDay = '';
+let calDay = '', calEvents = [], calSig = '', calVer = 0, calSel = null, calSelTimer;
+const dayKey = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function eventsOn(d) {   // events touching the local day d, all-day first
+  const a = new Date(d.getFullYear(), d.getMonth(), d.getDate()) / 1000, b = a + 86400;
+  return calEvents.filter(e => e.start < b && Math.max(e.end, e.start + 1) > a)
+    .sort((x, y) => (y.all_day - x.all_day) || (x.start - y.start));
+}
 function renderCal(now) {
-  if (now.toDateString() === calDay) return; calDay = now.toDateString();
+  const key = now.toDateString() + '|' + (calSel ? dayKey(calSel) : '') + '|' + calVer;
+  if (key === calDay) return; calDay = key;
   const y = now.getFullYear(), mo = now.getMonth();
   const lead = (new Date(y, mo, 1).getDay() - weekStart + 7) % 7, days = new Date(y, mo + 1, 0).getDate();
   const rows = Math.ceil((lead + days) / 7);
@@ -551,12 +567,22 @@ function renderCal(now) {
   for (let i = 0; i < 7; i++) h += `<b>${new Date(2024, 0, 7 + weekStart + i).toLocaleDateString([], {weekday:'narrow'})}</b>`;   // Jan 7 2024 was a Sunday
   for (let c = 0; c < rows * 7; c++) {
     const d = new Date(y, mo, 1 - lead + c);
-    h += `<i class="${d.getMonth() !== mo ? 'o' : d.getDate() === now.getDate() ? 't' : ''}"><span>${d.getDate()}</span></i>`;
+    const cls = [d.getMonth() !== mo ? 'o' : d.getDate() === now.getDate() ? 't' : '', calSel && dayKey(d) === dayKey(calSel) ? 'sel' : ''].join(' ').trim();
+    const colors = [...new Set(eventsOn(d).map(e => e.color))].slice(0, 3);
+    h += `<i class="${cls}" data-d="${+d}"><span>${d.getDate()}</span><em>${colors.map(c => `<u style="--c:${esc(c)}"></u>`).join('')}</em></i>`;
   }
   $('calTitle').textContent = now.toLocaleDateString([], {month:'long', year:'numeric'});
   $('cal').style.setProperty('--rows', rows);
   $('cal').innerHTML = h;
 }
+$('cal').addEventListener('click', ev => {   // tap a day: list it in the Today card for a while; tap again or today to go back
+  const cell = ev.target.closest('i[data-d]'); if (!cell) return;
+  const d = new Date(+cell.dataset.d);
+  calSel = calSel && dayKey(calSel) === dayKey(d) || dayKey(d) === dayKey(new Date()) ? null : d;
+  clearTimeout(calSelTimer);
+  if (calSel) calSelTimer = setTimeout(() => { calSel = null; renderCal(new Date()); renderAgenda(remLast, true); }, 30000);
+  renderCal(new Date()); renderAgenda(remLast, true);
+});
 
 // WMO weather codes (Open-Meteo) -> [day emoji, night emoji, words]
 const WMO = {0:['☀️','🌙','Clear'], 1:['🌤️','🌙','Mostly clear'], 2:['⛅','☁️','Partly cloudy'], 3:['☁️','☁️','Cloudy'],
@@ -606,30 +632,62 @@ function remWhen(iso) {
     : d.toLocaleDateString([], {weekday: Math.abs(days) < 7 ? 'long' : undefined, month: Math.abs(days) < 7 ? undefined : 'short', day: Math.abs(days) < 7 ? undefined : 'numeric'});
   return name + time;
 }
-let remSig = '', remLast = {};
-function renderReminders(r, force) {
-  const sig = JSON.stringify(r); if (sig === remSig && !force) return; remSig = sig; remLast = r;
-  const items = r.items, el = $('rem');
-  $('remCount').textContent = items && items.length ? items.length : '';
-  if (!items) { el.innerHTML = `<div class="empty">${esc(r.error || 'Loading…')}</div>`; return; }
-  if (!items.length) { el.innerHTML = '<div class="empty">Nothing due today. 🎉</div>'; return; }
+let remSig = '', remLast = {}, calErr = null;
+const evWhen = (e, day) => {
+  if (e.all_day) return 'All day';
+  const hm = t => new Date(t * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  const a = new Date(day.getFullYear(), day.getMonth(), day.getDate()) / 1000;
+  return (e.start < a ? 'until' : hm(e.start) + ' –') + ' ' + (e.end > a + 86400 ? 'tomorrow' : hm(e.end));
+};
+function renderAgenda(r, force) {
+  const sig = JSON.stringify(r) + '|' + calDay + '|' + Math.floor(Date.now() / 60000);   // re-check each minute: past events drop off
+  if (sig === remSig && !force) return; remSig = sig; remLast = r;
+  const today = new Date(), day = calSel || today, isToday = !calSel, el = $('rem');
+  $('remTitle').firstChild.textContent = isToday ? 'Today ' : day.toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}) + ' ';
+  const now = Date.now() / 1000;
+  const evs = eventsOn(day).filter(e => !isToday || e.end > now);   // today: hide what's over
+  const items = isToday ? r.items : [];
+  const evRow = e => {
+    const on = !e.all_day && e.start <= now && e.end > now;
+    return `<div class="r ev${on ? ' now' : ''}" style="--c:${esc(e.color)}"><i></i><div><div class="t">${esc(e.title)}</div>` +
+           `<div class="m">${esc([on ? 'Now · ' + evWhen(e, day) : evWhen(e, day), e.cal].join(' · '))}</div></div></div>`;
+  };
+  const rows = evs.map(evRow);
+  const errs = [calErr, isToday && !items && r.error].filter(Boolean);
+  const total = evs.length + (items ? items.length : 0);
+  $('remCount').textContent = total || '';
+  if (!rows.length && !(items && items.length)) {
+    el.innerHTML = errs.length ? errs.map(x => `<div class="empty">${esc(x)}</div>`).join('')
+      : `<div class="empty">${isToday ? (items ? 'Nothing else today. 🎉' : 'Loading…') : 'Nothing on this day.'}</div>`;
+    return;
+  }
   const row = x => {
     const when = remWhen(x.due), late = when !== 'Today' && !when.startsWith('Today ');
     const meta = [late ? when : when.replace(/^Today ?/, ''), x.list].filter(Boolean).join(' · ');
     return `<div class="r${x.flagged ? ' flag' : ''}"><i></i><div><div class="t">${esc(x.title)}</div>` +
            `<div class="m${late ? ' late' : ''}">${esc(meta)}</div></div></div>`;
   };
+  if (items && items.length) {
+    if (rows.length) rows.push('<div class="sep">Reminders</div>');
+    rows.push(...items.map(row));
+  }
+  const count = n => rows.slice(0, n).filter(x => !x.startsWith('<div class="sep"')).length;
   // no scrolling: show as many as fit, then "+N more"
-  for (let n = items.length; n >= 0; n--) {
-    el.innerHTML = items.slice(0, n).map(row).join('') + (n < items.length ? `<div class="more">+${items.length - n} more</div>` : '');
+  for (let n = rows.length; n >= 0; n--) {
+    const cut = rows.slice(0, n), hidden = total - count(n);
+    if (cut.length && cut[cut.length - 1].startsWith('<div class="sep"')) continue;   // no dangling header
+    el.innerHTML = cut.join('') + (hidden ? `<div class="more">+${hidden} more</div>` : '');
     if (el.scrollHeight <= el.clientHeight + 1) break;
   }
 }
-window.addEventListener('resize', () => renderReminders(remLast, true));
+window.addEventListener('resize', () => renderAgenda(remLast, true));
 function renderBed(b) {
   renderButtons($('bedDeck'), b.buttons || [], '"bed" → "buttons" in shortcuts.json');
   renderWeather(b.weather || {});
-  renderReminders(b.reminders || {});
+  const c = b.calendar || {};
+  calErr = c.error || null;
+  if (c.events) { const sig = JSON.stringify(c.events); if (sig !== calSig) { calSig = sig; calEvents = c.events; calVer++; renderCal(new Date()); } }
+  renderAgenda(b.reminders || {});
 }
 
 // ---- render

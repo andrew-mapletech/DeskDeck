@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -804,6 +804,78 @@ class Reminders:
             time.sleep(60)
 
 
+# --------------------------------------------------------------- Bed page: calendar events
+# EventKit through JXA: unlike scripting Calendar.app it expands repeating events, and it answers quickly.
+_CALENDAR_JXA = r"""
+function run(argv) {
+  ObjC.import('EventKit'); ObjC.import('AppKit');
+  const kind = $.EKEntityTypeEvent, status = () => Number($.EKEventStore.authorizationStatusForEntityType(kind));
+  const store = $.EKEventStore.alloc.init;
+  if (status() === 0) {   // not asked yet: ask, and wait for the answer
+    store.requestFullAccessToEventsWithCompletion(() => {});
+    for (let i = 0; i < 300 && status() === 0; i++)
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.2));
+  }
+  if (status() !== 3) return JSON.stringify({denied: status()});
+  const from = $.NSDate.dateWithTimeIntervalSince1970(Number(argv[0]));
+  const to = $.NSDate.dateWithTimeIntervalSince1970(Number(argv[1]));
+  const evs = store.eventsMatchingPredicate(store.predicateForEventsWithStartDateEndDateCalendars(from, to, $()));
+  const hex = c => { c = c.colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
+    return '#' + [c.redComponent, c.greenComponent, c.blueComponent]
+      .map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join(''); };
+  const out = [];
+  for (let i = 0; i < evs.count; i++) {
+    const e = evs.objectAtIndex(i);
+    if (Number(e.status) === 3) continue;   // cancelled
+    out.push({title: e.title.js || '(no title)', start: Number(e.startDate.timeIntervalSince1970),
+              end: Number(e.endDate.timeIntervalSince1970), all_day: !!e.allDay,
+              cal: e.calendar.title.js, color: hex(e.calendar.color)});
+  }
+  return JSON.stringify({events: out});
+}
+"""
+
+
+class Calendar:
+    """Events from the Mac's calendars (everything Calendar.app shows) for the Bed page's month,
+    plus the next week. Read every two minutes."""
+
+    def __init__(self):
+        self.data = {"events": None, "error": None}
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _read(self):
+        now = datetime.now()
+        first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        nxt = (first + timedelta(days=32)).replace(day=1)
+        start = first - timedelta(days=7)                       # the grid's lead-in days
+        end = max(nxt + timedelta(days=14), now + timedelta(days=8))
+        try:
+            p = subprocess.run(["osascript", "-l", "JavaScript", "-e", _CALENDAR_JXA,
+                                str(int(start.timestamp())), str(int(end.timestamp()))],
+                               capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            return {"events": self.data["events"],
+                    "error": "Calendar didn't answer. If the Mac is asking, allow DeskDeck to use Calendars."}
+        if p.returncode != 0:
+            return {"events": self.data["events"], "error": "couldn't read calendars (" + (p.stderr.strip()[-120:] or "?") + ")"}
+        out = json.loads(p.stdout or "{}")
+        if "denied" in out:
+            return {"events": None, "error": "Allow DeskDeck to see your calendars: System Settings → Privacy & "
+                                             "Security → Calendars → Full Access"}
+        events = sorted(out["events"], key=lambda e: (e["start"], not e["all_day"], e["title"].lower()))
+        return {"events": events, "error": None}
+
+    def _loop(self):
+        while True:
+            try:
+                self.data = self._read()
+            except Exception as e:
+                print("calendar error:", e, flush=True)
+                self.data = {"events": self.data.get("events"), "error": f"couldn't read calendars ({e})"}
+            time.sleep(120)
+
+
 # --------------------------------------------------------------- Claude Code
 class Claude:
     """Reads Claude Code's local files and live hook events."""
@@ -1064,6 +1136,7 @@ STATS = Stats()
 CLAUDE = Claude()
 WEATHER = Weather()
 REMINDERS = Reminders()
+CALENDAR = Calendar()
 _np_cache = {"t": 0, "v": None, "vol": None}
 
 
@@ -1095,6 +1168,7 @@ def state():
             "buttons": [button_view(b) for b in bed_buttons(sc)],
             "weather": WEATHER.data,
             "reminders": REMINDERS.data,
+            "calendar": CALENDAR.data,
         },
     }
 
